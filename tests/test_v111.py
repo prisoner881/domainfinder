@@ -110,8 +110,8 @@ def test_exhibit21_file_names():
 
 def test_exhibit21_from_filing_index_by_document_type():
     page = """<table><tr><th>Seq</th><th>Description</th><th>Document</th><th>Type</th></tr>
-    <tr><td>1</td><td>10-K</td><td><a href="/Archives/edgar/data/8670/x/zdp-20260630.htm">zdp-20260630.htm</a></td><td>10-K</td></tr>
-    <tr><td>5</td><td>Subsidiaries</td><td><a href="/Archives/edgar/data/8670/x/subsidiaries.htm">subsidiaries.htm</a></td><td>EX-21.1</td></tr>
+    <tr><td>1</td><td>10-K</td><td><a href="/Archives/edgar/data/99999/x/zdp-20260630.htm">zdp-20260630.htm</a></td><td>10-K</td></tr>
+    <tr><td>5</td><td>Subsidiaries</td><td><a href="/Archives/edgar/data/99999/x/subsidiaries.htm">subsidiaries.htm</a></td><td>EX-21.1</td></tr>
     </table>"""
     assert ex21_from_index(page) == ["subsidiaries.htm"]
 
@@ -126,9 +126,9 @@ async def test_edgar_finds_an_oddly_named_exhibit21_through_the_filing_index():
         async def query(self, name, rtype):
             return DnsAnswer("ok", ["ns1.example."]) if name == "shiftlanesoftware.com" else DnsAnswer("nxdomain")
 
-    base = "https://www.sec.gov/Archives/edgar/data/8670/000009999926000030/"
+    base = "https://www.sec.gov/Archives/edgar/data/99999/000009999926000030/"
     respx.get("https://www.sec.gov/files/company_tickers.json").respond(
-        json={"0": {"cik_str": 8670, "title": "ZYNTARA DATA PROCESSING INC"}})
+        json={"0": {"cik_str": 99999, "title": "ZYNTARA DATA PROCESSING INC"}})
     respx.get("https://data.sec.gov/submissions/CIK0000099999.json").respond(
         json={"filings": {"recent": {"form": ["8-K", "10-K"], "accessionNumber": ["x", "0000099999-26-000030"]}}})
     respx.get(base + "index.json").respond(json={"directory": {"item": [{"name": "zdp-20260630.htm"},

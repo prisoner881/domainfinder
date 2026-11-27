@@ -42,14 +42,14 @@ def ctx_for(seed=None, http=None, resolver=None, **kw):
 
 def test_make_candidates_drops_seed_and_common_third_parties():
     cs = make_candidates(["www.zdp.ca", "zdp.com", "linkedin.com", "taskhive.com", "bad name"], "x", "zdp.com")
-    assert sorted(c.domain for c in cs) == ["zdp.ca", "taskhive.com"]
+    assert sorted(c.domain for c in cs) == ["taskhive.com", "zdp.ca"]
 
 
 def test_crtsh_org_hits_filter_fuzzy_matches_and_track_currency():
     rows = [
         {"common_name": "www.taxdesk.com", "name_value": "Zyntara Data Processing, Inc", "not_after": "2099-01-01T00:00:00"},
         {"common_name": "votenow.com", "name_value": "Zyntara Data Processing, Inc.", "not_after": "2006-01-01T00:00:00"},
-        {"common_name": "elsewhere.com", "name_value": "Automatic Data Systems Ltd", "not_after": "2099-01-01T00:00:00"},
+        {"common_name": "elsewhere.com", "name_value": "Zyntara Data Systems Ltd", "not_after": "2099-01-01T00:00:00"},
     ]
     hits = {}
     collect_org_hits(rows, [ORG], hits)
@@ -213,7 +213,7 @@ async def test_all_tlds_falls_back_to_common_list():
 def test_pivot_hosts_takes_one_host_per_nameserver_domain():
     ns = ["n2-a1.aka-ns.net", "n2-a11.aka-ns.net", "n2-a13.aka-ns.net",
           "ns1.p201.dns.oraclecloud.net", "ns2.p201.dns.oraclecloud.net"]
-    hosts, how = pivot_hosts(ns, "oraclecloud.com")
+    hosts, how = pivot_hosts(ns, "examplecloud.com")
     assert how == "union" and hosts == ["n2-a1.aka-ns.net", "ns1.p201.dns.oraclecloud.net"]
 
 
@@ -239,14 +239,14 @@ async def test_nameserver_serving_many_domains_is_shared_not_merged():
 def test_edgar_reads_only_the_name_column():
     doc = """<table>
     <tr><td>Name of Subsidiary</td><td>Jurisdiction</td></tr>
-    <tr><td>Oracle Systems Corporation</td><td>Delaware</td></tr>
+    <tr><td>Northwind Systems Corporation</td><td>Delaware</td></tr>
     <tr><td></td><td>Bermuda</td></tr>
-    <tr><td>Oracle Ireland Limited</td><td>Ireland</td></tr>
-    <tr><td><p>MySQL AB</p></td><td><p>Sweden</p></td></tr></table>"""
-    assert subsidiary_names(doc) == ["Oracle Systems Corporation", "Oracle Ireland Limited", "MySQL AB"]
+    <tr><td>Northwind Ireland Limited</td><td>Ireland</td></tr>
+    <tr><td><p>Tablebase AB</p></td><td><p>Sweden</p></td></tr></table>"""
+    assert subsidiary_names(doc) == ["Northwind Systems Corporation", "Northwind Ireland Limited", "Tablebase AB"]
 
 
 def test_edgar_skips_layout_spacer_columns():
-    doc = """<table><tr><td style="width:2%"></td><td>Oracle Systems Corporation</td><td>Delaware</td></tr>
-    <tr><td></td><td>Oracle Ireland Limited</td><td>Ireland</td></tr></table>"""
-    assert subsidiary_names(doc) == ["Oracle Systems Corporation", "Oracle Ireland Limited"]
+    doc = """<table><tr><td style="width:2%"></td><td>Northwind Systems Corporation</td><td>Delaware</td></tr>
+    <tr><td></td><td>Northwind Ireland Limited</td><td>Ireland</td></tr></table>"""
+    assert subsidiary_names(doc) == ["Northwind Systems Corporation", "Northwind Ireland Limited"]

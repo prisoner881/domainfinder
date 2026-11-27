@@ -5,7 +5,7 @@ def test_normalize_strips_legal_suffixes_and_punctuation():
     assert normalize("Zyntara Data Processing, Inc.") == "zyntara data processing"
     assert normalize("Zyntara Data Processing Inc,") == "zyntara data processing"
     assert normalize("The Foo & Bar Company, LLC") == "foo and bar"
-    assert normalize("Zone de Plaisance SA") == "Zone de Plaisance"
+    assert normalize("Zone de Plaisance SA") == "zone de plaisance"
 
 
 def test_same_org_variants():

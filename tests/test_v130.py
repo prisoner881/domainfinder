@@ -29,7 +29,7 @@ def test_registration_similarity_alone_stops_at_review():
 
 
 def test_any_control_signal_makes_the_same_domain_owned():
-    # Held at MarkMonitor/NJ with the brand, plus a redirect into the seed's site.
+    # Held at MarkMonitor/OH with the brand, plus a redirect into the seed's site.
     from helpers import web
 
     r = scorer().score(fp("zdp.company", rdap=rdap(), web=web("http://zdp.company/", "https://www.zdp.com/"), **HELD),
@@ -59,7 +59,7 @@ def test_contact_values_normalize_and_placeholders_drop():
     assert norm_email("https://domains.markmonitor.com/whois/contact/zdp.cloud") is None
     assert norm_phone("tel:+1.555-555-0123;ext=12") == "15555550123"
     assert norm_phone("REDACTED FOR PRIVACY") is None and norm_phone("+1.555") is None
-    assert norm_street(["One ZDP Blvd."], "Roseland", "07068") == "one zdp blvd roseland 07068"
+    assert norm_street(["One ZDP Blvd."], "Riverton", "08077") == "one zdp blvd riverton 08077"
     assert norm_street("REDACTED FOR PRIVACY", "REDACTED", "") is None
     assert norm_street("One ZDP Blvd", "", "") is None  # a street alone is too vague
 
@@ -76,7 +76,7 @@ def rdap_doc(*entities):
 
 REGISTRANT = {"roles": ["registrant"], "vcardArray": jcard(
     ["fn", {}, "text", "Domain Administrator"], ["org", {}, "text", ORG],
-    ["adr", {"cc": "US"}, "text", ["", "", "One ZDP Blvd", "Roseland", "NJ", "07068", ""]],
+    ["adr", {"cc": "US"}, "text", ["", "", "One ZDP Blvd", "Riverton", "OH", "08077", ""]],
     ["tel", {"type": "voice"}, "uri", "tel:+1.5555550123"], ["email", {}, "text", "dnsadmin@zdp.com"])}
 REGISTRAR = {"roles": ["registrar"], "vcardArray": jcard(
     ["fn", {}, "text", "Markmonitor Inc."],
@@ -96,10 +96,10 @@ def test_rdap_contacts_are_collected_and_registrar_data_kept_apart():
     info = RdapInfo()
     parse_domain(rdap_doc(REGISTRANT, REGISTRAR, TECH_REDACTED, PROXY), info, "test")
     assert info.contacts == [{"role": "registrant", "email": "dnsadmin@zdp.com", "phone": "15555550123",
-                              "street": "one zdp blvd roseland 07068"}]
+                              "street": "one zdp blvd riverton 08077"}]
     # the registrar's (and its abuse desk's) data is recorded only to be excluded
     assert "12086851750" in info.registrar_contacts and "abusecomplaints@markmonitor.com" in info.registrar_contacts
-    assert info.registrant_region == "NJ"  # existing fields unaffected
+    assert info.registrant_region == "OH"  # existing fields unaffected
 
 
 def test_vcard_fields_tolerates_odd_values():
@@ -114,15 +114,15 @@ EDU = """Domain Name: ERU.EDU
 
 Registrant:
 \tElmridge University
-\t6001 University Boulevard
-\tSpringfield, PA 15108
+\t100 College Avenue
+\tSpringfield, PA 19064
 \tUSA
 
 Administrative Contact:
 \tIT Services
 \tElmridge University
-\t6001 University Boulevard
-\tSpringfield, PA 15108
+\t100 College Avenue
+\tSpringfield, PA 19064
 \tUSA
 \t+1.5555550100
 \tdomains@eru.edu
@@ -138,7 +138,7 @@ def test_educause_contacts():
     info = RdapInfo()
     assert parse_educause(EDU, info)
     by_role = {c["role"]: c for c in info.contacts}
-    assert by_role["registrant"]["street"] == "6001 university boulevard moon township pa 15108"
+    assert by_role["registrant"]["street"] == "100 college avenue springfield pa 19064"
     assert by_role["administrative"] == {"role": "administrative", "email": "domains@eru.edu", "phone": "15555550100"}
     assert by_role["technical"]["email"] == "noc@eru.edu"
 
@@ -180,16 +180,16 @@ def seed_with(*contacts, registrar_contacts=()):
 
 
 SEED_REGISTRANT = {"role": "registrant", "email": "domains@zdp-legal.example", "phone": "15555550123",
-                   "street": "one zdp blvd roseland 07068"}
+                   "street": "one zdp blvd riverton 08077"}
 
 
 def test_same_phone_and_street_as_the_seed_support_but_never_prove():
-    c = {"role": "administrative", "phone": "15555550123", "street": "one zdp blvd roseland 07068"}
+    c = {"role": "administrative", "phone": "15555550123", "street": "one zdp blvd riverton 08077"}
     r = scorer(seed_with(SEED_REGISTRANT)).score(fp("salutehq.com", rdap=with_contacts(rdap(), c), **HELD),
                                                  cand("salutehq.com"), set())
     assert {"whois_phone", "whois_street"} <= kinds(r)
     assert r.classification is C.REVIEW  # medium evidence on a held domain: still no control
-    assert all("15555550123" not in e.detail and "roseland" not in e.detail for e in r.evidence)
+    assert all("15555550123" not in e.detail and "riverton" not in e.detail for e in r.evidence)
 
 
 def test_same_contact_email_off_the_seed_domain_is_medium():

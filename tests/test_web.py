@@ -7,7 +7,7 @@ HTML = """
 <script>gtag('config', 'G-ABCD1234EF'); ga('create', 'UA-123456-1');</script>
 <script src="https://assets.adobedtm.com/launch-0123456789abcdef.min.js"></script>
 </head><body>
-<a href="https://www.shiftlanesoftware.com/about">WFS</a>
+<a href="https://www.shiftlanesoftware.com/about">SLS</a>
 <a href="/careers">rel</a><a href="mailto:x@zdp.com">m</a>
 <a href="https://linkedin.com/company/zdp">li</a>
 </body></html>

@@ -126,7 +126,7 @@ async def test_more_than_one_page_is_reported_not_bought():
 
 
 def test_exact_current_registrant_match_puts_a_held_domain_on_the_main_list():
-    """timeguard.com: MarkMonitor holding page, NJ, no other link — review before, owned with WhoisXML."""
+    """timeguard.com: MarkMonitor holding page, OH, no other link — review before, owned with WhoisXML."""
     from domainfinder.models import Classification as C
     from domainfinder.models import Evidence, Strength
     from domainfinder.verify import Scorer, SeedProfile

@@ -35,15 +35,15 @@ def test_parse_registry_then_registrar():
     parse_domain(load("rdap_verisign_zdp.json"), info, "rdap.verisign.com")
     assert info.registrar == "Markmonitor Inc."
     assert info.registrar_iana_id == "292"
-    assert info.registrant_region == "NJ" and info.registrant_country == "US"
-    assert info.region_key() == "NJ, US"
+    assert info.registrant_region == "OH" and info.registrant_country == "US"
+    assert info.region_key() == "OH, US"
     assert info.registrant_org == ""
-    assert info.created == "1991-06-24"
+    assert info.created == "1995-03-15"
 
 
 def test_parse_ip_arin():
     nb = parse_ip(load("rdap_arin_198.json"), "rdap.arin.net")
-    assert nb.name == "ZDP-ESNET" and nb.cidr == "198.18.0.0/16"
+    assert nb.name == "ZDP-CORENET" and nb.cidr == "198.18.0.0/16"
     assert nb.org == "Zyntara Data Processing, Inc."
     assert nb.rir == "arin"
     assert nb.contains("198.18.93.56") and not nb.contains("198.19.0.1")
@@ -54,7 +54,7 @@ async def test_client_follows_related_link_and_caches_networks():
     respx.get("https://data.iana.org/rdap/dns.json").respond(
         json={"services": [[["com", "net"], ["https://rdap.verisign.com/com/v1/"]]]})
     respx.get("https://data.iana.org/rdap/ipv4.json").respond(
-        json={"services": [[["170.0.0.0/8"], ["https://rdap.arin.net/registry/"]]]})
+        json={"services": [[["198.0.0.0/8"], ["https://rdap.arin.net/registry/"]]]})
     respx.get("https://data.iana.org/rdap/ipv6.json").respond(json={"services": []})
     respx.get("https://rdap.verisign.com/com/v1/domain/zdp.com").respond(json=load("rdap_verisign_zdp.json"))
     respx.get("https://rdap.markmonitor.com/rdap/domain/ZDP.COM").respond(json=load("rdap_markmonitor_zdp.json"))
@@ -62,11 +62,11 @@ async def test_client_follows_related_link_and_caches_networks():
     http = Http()
     c = RdapClient(http)
     info = await c.domain("zdp.com")
-    assert info.region_key() == "NJ, US"
+    assert info.region_key() == "OH, US"
     assert info.sources == ["rdap.markmonitor.com", "rdap.verisign.com"]
     nb = await c.ip("198.18.93.56")
     nb2 = await c.ip("198.18.1.1")  # same /16: answered from memory
-    assert nb.name == nb2.name == "ZDP-ESNET"
+    assert nb.name == nb2.name == "ZDP-CORENET"
     assert ip_route.call_count == 1
     await http.aclose()
 

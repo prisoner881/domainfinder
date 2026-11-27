@@ -1,7 +1,7 @@
 """1.4.0: evidence channels. Repeats of one underlying fact are discounted;
 independent channels add up and their agreement earns a bonus."""
 
-from helpers import ZDP_MX, ZDP_NS, ESNET, cand, fp, rdap, seed_fp
+from helpers import ZDP_MX, ZDP_NS, CORENET, cand, fp, rdap, seed_fp
 
 from domainfinder.models import Classification as C
 from domainfinder.models import Evidence, Strength
@@ -46,9 +46,9 @@ def test_one_mail_setup_counts_once():
 
 def test_one_whois_record_counts_once():
     held = rdap(org=ORG)
-    held.contacts = [{"role": "registrant", "phone": "15555550123", "street": "one zdp blvd roseland 07068"}]
+    held.contacts = [{"role": "registrant", "phone": "15555550123", "street": "one zdp blvd riverton 08077"}]
     seed = seed_fp()
-    seed.rdap.contacts = [{"role": "registrant", "phone": "15555550123", "street": "one zdp blvd roseland 07068"}]
+    seed.rdap.contacts = [{"role": "registrant", "phone": "15555550123", "street": "one zdp blvd riverton 08077"}]
     r = scorer(seed).score(fp("zdp-example.com", rdap=held), cand("zdp-example.com"), set())
     p = pts(r)
     assert p["rdap_org"] == 60
@@ -57,7 +57,7 @@ def test_one_whois_record_counts_once():
 
 def test_independent_channels_agree_and_earn_a_bonus():
     r = scorer().score(fp("acquired-example.com", ns=sorted(ZDP_NS), mail_tenants=["proofpoint:0099aa01"],
-                          a=["198.18.1.1"], netblocks=[ESNET]), cand("acquired-example.com"), set())
+                          a=["198.18.1.1"], netblocks=[CORENET]), cand("acquired-example.com"), set())
     bonus = next(e for e in r.evidence if e.kind == "corroboration")
     assert bonus.points == 10 and "(delegation, hosting, mail)" in bonus.detail
     assert r.classification is C.OWNED
@@ -70,7 +70,7 @@ def test_one_channel_or_the_name_alone_earns_no_bonus():
 
 def test_bonus_is_capped():
     r = scorer().score(fp("x-example.com", ns=sorted(ZDP_NS), mail_tenants=["proofpoint:0099aa01"],
-                          a=["198.18.1.1"], netblocks=[ESNET], verification_tokens=["MS=ms12345678"],
+                          a=["198.18.1.1"], netblocks=[CORENET], verification_tokens=["MS=ms12345678"],
                           soa_rname="hostmaster.zdp.com", rdap=rdap(org=ORG)), cand("x-example.com"), set())
     assert pts(r)["corroboration"] == 15
 

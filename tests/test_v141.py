@@ -38,7 +38,7 @@ def scorer(ct=None, seed=None):
 
 
 def test_acquired_company_certificate_is_medium_and_not_control():
-    hit = CtOrgHit("COMMERZBANK AG", 3, "2027-05-01", True, acquired="hansa-paynetic.com")
+    hit = CtOrgHit("HANSA BANK AG", 3, "2027-05-01", True, acquired="hansa-paynetic.com")
     r = scorer({"hansa-direct.de": hit}).score(fp("hansa-direct.de"), cand("hansa-direct.de"), set())
     e = next(e for e in r.evidence if e.kind == "ct_org_acquired")
     assert e.points == 25 and e.strength.value == "medium" and "a name found on hansa-paynetic.com" in e.detail

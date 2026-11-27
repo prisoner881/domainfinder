@@ -1,6 +1,6 @@
 """Scoring rules, using ZDP-shaped fingerprints from the handoff's acceptance list."""
 
-from helpers import ZDP_MX, ZDP_NS, AKAMAI, ESNET, cand, fp, rdap, seed_fp, web
+from helpers import ZDP_MX, ZDP_NS, AKAMAI, CORENET, cand, fp, rdap, seed_fp, web
 
 from domainfinder.models import Classification as C
 from domainfinder.models import Netblock
@@ -53,7 +53,7 @@ def test_shared_hosting_nameservers_are_ignored():
 
 
 def test_org_netblock_counts_but_cdn_netblock_does_not():
-    good = scorer().score(fp("zdpportal.com", a=["198.18.1.1"], netblocks=[ESNET], rdap=rdap()),
+    good = scorer().score(fp("zdpportal.com", a=["198.18.1.1"], netblocks=[CORENET], rdap=rdap()),
                           cand("zdpportal.com"), set())
     assert "netblock" in kinds(good)
     cdn = scorer().score(fp("foo.com", a=["23.1.1.1"], netblocks=[AKAMAI]), cand("foo.com"), set())
@@ -86,7 +86,7 @@ def test_parked_third_party_is_rejected():
 
 
 def test_parked_but_registered_like_seed_needs_review():
-    """zdpvantage.com: MarkMonitor/NJ registration, resolves to a parking service."""
+    """zdpvantage.com: MarkMonitor/OH registration, resolves to a parking service."""
     r = scorer().score(
         fp("zdpvantage.com", ns=["ns1.markmonitor.com"], rdap=rdap(),
            web=web("http://zdpvantage.com/", "https://www.hugedomains.com/domain_profile.cfm?d=zdpvantage")),
@@ -177,8 +177,8 @@ def test_brand_named_registrant_is_not_a_conflict():
            rdap=rdap(org="ZDP France", registrar="CSC", region="", country="FR")),
         cand("rhpro-entreprises.fr"), set())
     assert r.classification is C.OWNED and "brand_org" in kinds(r)
-    r2 = scorer().score(fp("zdp-airport.fr", rdap=rdap(org="Groupe ZDP", region="", country="FR")),
-                        cand("zdp-airport.fr"), set())
+    r2 = scorer().score(fp("zdp-plaisance.fr", rdap=rdap(org="Groupe ZDP", region="", country="FR")),
+                        cand("zdp-plaisance.fr"), set())
     assert "different_org_rdap" in kinds(r2) and r2.classification is C.REJECTED
 
 
@@ -250,7 +250,7 @@ def test_managed_web_host_netblock_is_not_ownership():
 
 
 def test_strong_evidence_with_a_conflicting_name_goes_to_review():
-    """docflow.com: current CT cert says Example Signatures, the live cert says DocFlow."""
+    """docflow.com: current CT cert names the parent, the live cert still says DocFlow."""
     from domainfinder.models import CertInfo
 
     ct = {"docflow.com": CtOrgHit(org=ORG, count=3, latest_not_after="2027-03-14", current=True)}
@@ -260,7 +260,7 @@ def test_strong_evidence_with_a_conflicting_name_goes_to_review():
     assert {"ct_org_current", "different_org_cert"} <= kinds(r)
     assert r.classification is C.REVIEW and r.score >= 40
     # Without any strong evidence, a conflicting name still means rejection.
-    r2 = scorer().score(fp("oakline.net", rdap=rdap(org="Liveoak Technologies, Inc.", region="TX")),
+    r2 = scorer().score(fp("oakline.net", rdap=rdap(org="Oakline Technologies, Inc.", region="TX")),
                         cand("oakline.net"), set())
     assert r2.classification is C.REJECTED
 

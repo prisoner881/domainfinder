@@ -47,7 +47,7 @@ async def test_run_end_to_end(monkeypatch, tmp_path):
     owned = [r.domain for r in rep.by_class(Classification.OWNED)]
     review = [r.domain for r in rep.by_class(Classification.REVIEW)]
     rejected = [r.domain for r in rep.by_class(Classification.REJECTED)]
-    assert sorted(owned) == ["zdp.xn--vuq861b", "myzdp.com", "staffnow.com"]
+    assert sorted(owned) == ["myzdp.com", "staffnow.com", "zdp.xn--vuq861b"]
     assert review == ["zdpvantage.com"]
     assert sorted(rejected) == ["zdp.fr", "zdpemployment.com"]
 
