@@ -9,11 +9,10 @@ import re
 import time
 from collections import Counter
 from typing import Any
-from urllib.parse import urlsplit
 
-from ..domains import clean
-from ..http import Http, json_answer
 from ..contacts import contact, norm_email, norm_phone, norm_street
+from ..domains import clean, url_host
+from ..http import Http, json_answer
 from ..models import Netblock, RdapInfo
 
 log = logging.getLogger(__name__)
@@ -345,7 +344,7 @@ class RdapClient:
         if not isinstance(data, dict) or data.get("errorCode"):
             info.error = f"RDAP error {data.get('errorCode') if isinstance(data, dict) else ''}"
             return info
-        parse_domain(data, info, urlsplit(r.url).hostname or url)
+        parse_domain(data, info, url_host(r.url) or url)
         # The registrar's RDAP often carries registrant fields the registry lacks.
         for href in related_links(data, r.url)[:1]:
             if self.defer_registrar:
@@ -365,7 +364,7 @@ class RdapClient:
         for d in sorted(domains):
             item = self._deferred.pop(d, None)
             if item:
-                by_host.setdefault(urlsplit(item[0]).hostname or item[0], []).append((item[0], item[1], d))
+                by_host.setdefault(url_host(item[0]) or item[0], []).append((item[0], item[1], d))
 
         async def one_host(items: list[tuple[str, RdapInfo, str]]) -> None:
             for i, (href, info, d) in enumerate(items):
@@ -386,7 +385,7 @@ class RdapClient:
         pending, self._retry = self._retry, []
         by_host: dict[str, list[tuple[str, RdapInfo, str]]] = {}
         for item in pending:
-            by_host.setdefault(urlsplit(item[0]).hostname or item[0], []).append(item)
+            by_host.setdefault(url_host(item[0]) or item[0], []).append(item)
 
         async def one_host(host: str, items: list[tuple[str, RdapInfo, str]]) -> int:
             done = 0
@@ -412,7 +411,7 @@ class RdapClient:
     async def _registrar(self, href: str, info: RdapInfo, first: bool = True) -> bool:
         """One registrar lookup into `info`. Returns True when its data arrived
         (fresh, cached, or an older cached answer after a failed lookup)."""
-        host = urlsplit(href).hostname or href
+        host = url_host(href) or href
         if first:
             self.registrar_lookups += 1
         if self._cooling(host):
@@ -428,7 +427,7 @@ class RdapClient:
         if _rate_limited(rr):
             self._cool_down(host, rr)
         if rr.ok and registrar_answer(rr):
-            parse_domain(rr.json(), info, urlsplit(rr.url).hostname or host)
+            parse_domain(rr.json(), info, url_host(rr.url) or host)
             if rr.stale_age and first:
                 self.failure_reasons[(host, f"HTTP {rr.failed_status or 'no answer'}, older cached answer used")] += 1
             return True
@@ -501,7 +500,7 @@ class RdapClient:
                 data = r.json()
             except ValueError:
                 return None
-            nb = parse_ip(data, urlsplit(r.url).hostname or "")
+            nb = parse_ip(data, url_host(r.url) or "")
             if nb and nb.start and nb.end:
                 self._nets.append(nb)
             return nb

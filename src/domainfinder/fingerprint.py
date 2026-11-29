@@ -65,7 +65,16 @@ async def fingerprint(domain: str, c: Collectors, *, web: bool = True, rdap: boo
         if c.tls_check and web and (fp.a or fp.aaaa):
             fp.cert = await fetch_cert(domain if apex_resolves else "www." + domain)
 
-    await asyncio.gather(do_rdap(), do_ips(), do_web(), do_tls())
+    # Each part is independent: one that fails (a malformed page, a server
+    # that breaks the parser) is recorded and the others are kept.
+    parts = ("rdap", "ip rdap", "web", "tls")
+    for part, res in zip(parts, await asyncio.gather(do_rdap(), do_ips(), do_web(), do_tls(),
+                                                      return_exceptions=True)):
+        if isinstance(res, BaseException) and not isinstance(res, asyncio.CancelledError):
+            log.warning("%s: %s collection failed: %s: %s", domain, part, type(res).__name__, res)
+            fp.errors.append(f"{part}: {type(res).__name__}: {res}")
+        elif isinstance(res, BaseException):
+            raise res
     if fp.registered is None and (fp.rdap.available or fp.a):
         fp.registered = True
     fp.org_names = org_names_of(fp)

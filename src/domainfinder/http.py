@@ -11,12 +11,12 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urljoin, urlsplit
 
 import httpx
 
 from . import USER_AGENT
 from .cache import Cache
+from .domains import join_url, url_host
 
 log = logging.getLogger(__name__)
 
@@ -183,7 +183,7 @@ class Http:
         web: bool = False,
         json_body: Any = None,
     ) -> Response:
-        host = urlsplit(url).hostname or ""
+        host = url_host(url)
         method = "GET" if json_body is None else "POST"
         client = self._web if web else self._client
         attempts = (self.retries if retries is None else retries) + 1
@@ -285,7 +285,7 @@ class Http:
         r = Response.from_cache(value)
         r.stale_age = max(age, 1.0)
         r.failed_status = fresh.status
-        self.stale_hosts[urlsplit(url).hostname or url] += 1
+        self.stale_hosts[url_host(url) or url] += 1
         log.info("using a cached answer %.1f days old for %s (fresh lookup failed)", age / 86400, url)
         return r
 
@@ -334,8 +334,9 @@ class Http:
         for _ in range(max_redirects + 1):
             r = await self.get(current, headers=headers, ttl=ttl, timeout=timeout, retries=retries, valid=valid)
             loc = r.headers.get("location")
-            if r.status in (301, 302, 303, 307, 308) and loc:
-                current = urljoin(current, loc)
+            nxt = join_url(current, loc) if r.status in (301, 302, 303, 307, 308) and loc else ""
+            if nxt:
+                current = nxt
                 continue
             return r
         return r
@@ -362,8 +363,9 @@ class Http:
             resp = await self._request(current, timeout=timeout, retries=0, max_bytes=max_bytes, web=True)
             loc = resp.headers.get("location", "")
             hops.append(Hop(url=current, status=resp.status, location=loc))
-            if resp.status in (301, 302, 303, 307, 308) and loc:
-                current = urljoin(current, loc)
+            nxt = join_url(current, loc) if resp.status in (301, 302, 303, 307, 308) and loc else ""
+            if nxt:  # a malformed Location ends the chain here
+                current = nxt
                 continue
             break
         resp.text = resp.text[:max_bytes]

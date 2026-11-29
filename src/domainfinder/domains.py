@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from functools import lru_cache
+from urllib.parse import urljoin, urlsplit
 
 import tldextract
 
@@ -12,6 +13,24 @@ import tldextract
 _extract = tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None)
 
 _LABEL = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
+
+
+def url_host(url: str) -> str:
+    """Host name of a URL, or "" when the URL is malformed. Web pages and
+    servers send all sorts of broken URLs (an unclosed '[' makes urlsplit
+    raise ValueError: "Invalid IPv6 URL"); one bad link must not cost a run."""
+    try:
+        return urlsplit(url or "").hostname or ""
+    except ValueError:
+        return ""
+
+
+def join_url(base: str, href: str) -> str:
+    """urljoin that returns "" instead of raising on a malformed URL."""
+    try:
+        return urljoin(base, href)
+    except ValueError:
+        return ""
 
 
 def clean(name: str) -> str:
