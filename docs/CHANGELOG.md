@@ -5,6 +5,23 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.7.2 — 2026-11-29
+
+### Fixed
+- **A service provider's certificate no longer becomes the seed's
+  organization.** When neither the live certificate nor the registration
+  names the seed's organization, it is taken from the `O=` of the seed's
+  OV/EV certificates in CT logs. Any certificate under the seed counted,
+  including subdomains that service providers (marketing, e-mail, help-desk
+  platforms) operate under their own name. A seed with only DV certificates
+  on its own site and a marketing platform's OV certificates on
+  `click.<subdomain>.<seed>` was taken for the platform: the platform's name
+  went to GLEIF and the certificate-organization search, thousands of the
+  platform's unrelated customers became candidates, and the run took hours.
+  Only certificates naming the seed itself or `www.<seed>` (wildcards
+  included) now count; with none, the run continues without a certificate
+  organization name, as for any DV-only seed.
+
 ## 1.7.1 — 2026-11-29
 
 ### Fixed

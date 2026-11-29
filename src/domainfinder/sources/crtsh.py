@@ -196,14 +196,25 @@ class CrtshDomainSource(Source):
 
 
 async def seed_org_from_ct(http: Http, seed: str, timeout: float = 120.0, max_certs: int = 4) -> list[str]:
-    """The seed's legal name from Subject O= of its recent OV/EV certificates."""
+    """The seed's legal name from Subject O= of recent OV/EV certificates for
+    the seed's own site: certificates that name the seed itself or www.seed.
+
+    Certificates for other subdomains don't count. Those names are often
+    delegated to service providers (marketing, e-mail, help-desk and survey
+    platforms), whose certificates carry the provider's own organization: a
+    seed with only DV certificates on its own site and a marketing platform's
+    OV certificates on click.hunting.example.com would otherwise be taken for
+    the platform, and every one of the platform's customers would become a
+    candidate."""
     rows = await crtsh_json(http, {"q": seed, "exclude": "expired"}, timeout)
     if not rows:
         return []
+    own_site = {seed, "www." + seed}
     picks = []
     for row in sorted(rows, key=lambda r: str(r.get("not_before") or ""), reverse=True):
-        cn = str(row.get("common_name") or "").lower()
-        if registrable(cn) != seed:
+        names = {str(n).strip().lower().lstrip("*.") for n in
+                 [row.get("common_name") or "", *str(row.get("name_value") or "").split("\n")]}
+        if not names & own_site:
             continue
         if DV_ISSUERS.search(str(row.get("issuer_name") or "")):
             continue
