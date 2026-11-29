@@ -220,8 +220,17 @@ def parse_icann_whois(text: str, info: RdapInfo, source: str) -> bool:
     if source not in info.sources:
         info.sources.append(source)
     org = fields.get("registrant organization", "")
-    if org and not info.registrant_org and not _placeholder(org) and not REDACTED.search(org):
-        info.registrant_org = org
+    name = fields.get("registrant name", "")
+    if not info.registrant_org:
+        if org and not REDACTED.search(org) and not _placeholder(org):
+            info.registrant_org = org
+        elif any(v and _placeholder(v) for v in (org, name)):
+            # Kept, like RDAP does, so the privacy service is recognized as
+            # one: its address is not the owner's region (Network Solutions
+            # writes "PERFECT PRIVACY, LLC" as the name, organization empty).
+            info.registrant_org = org if org and _placeholder(org) else name
+    if name and not info.registrant_name and not REDACTED.search(name):
+        info.registrant_name = name
     for attr, key in (("registrant_region", "registrant state/province"), ("registrant_country", "registrant country")):
         v = fields.get(key, "")
         if v and not getattr(info, attr) and not _placeholder(v) and not REDACTED.search(v):

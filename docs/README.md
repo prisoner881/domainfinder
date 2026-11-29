@@ -235,7 +235,7 @@ Each rule adds an evidence item with points (the weights are in `verify.py → W
 | Same registrar **and** registrant region (brand-protection registrars only) | weak | 10 |
 | Same brand-protection registrar, registrant region not published on one side | weak | 5 |
 | In use on the managed DNS of the seed's own brand-protection registrar (client-only service) | medium | 25 |
-| Registrant or certificate org starting with the brand ("Example, Inc.", "Example France"): neither a match nor a conflict | weak | 10 |
+| Registrant or certificate org starting with the brand ("Example, Inc.", "Example France"), or whose first words spell it in another order ("Monte Fresh Produce (HK) Ltd" for `freshmonte`): neither a match nor a conflict | weak | 10 |
 | Linked from the seed's homepage *and* carries the brand (athletics, campaign sites) | medium | 35 |
 | Brand label in the name; SEC subsidiary match; linked from the seed site | weak | 5–10 |
 | Parking or for-sale service (NS, redirect or page text) | negative | −50 |
@@ -361,7 +361,7 @@ These two are deliberate. The main list is consumed automatically, so it uses on
 
 * **Many acquisition domains are only reachable with reverse WHOIS, reverse NS or reverse MX**, which in practice means the paid sources. Expect the free version to miss some.
 * **ccTLD RDAP is patchy.** Many ccTLDs have no public RDAP, or answer 403/404 (seen: .de, .es, .it, .co.jp, .ie, .be, .ch, .com.au). For those the tool relies on DNS, IP, certificate and redirect evidence alone. WHOIS over port 43 is used for `.edu`, which has no RDAP, and as the fallback when a registrar's RDAP refuses (below); some networks block port 43, in which case those registrations are invisible too.
-* **Registrant data is usually redacted** to a region ("CA, US"). `DNStination Inc.` is MarkMonitor's privacy proxy, not the owner. CSC goes further and writes its own name and Delaware address into the registrant fields of domains it manages. A registrant named after the registrar, a brand-protection registrar or a privacy service is therefore treated as a proxy: its name never counts as the owner's, and its region is ignored.
+* **Registrant data is usually redacted** to a region ("CA, US"). `DNStination Inc.` is MarkMonitor's privacy proxy, not the owner. CSC goes further and writes its own name and Delaware address into the registrant fields of domains it manages. A registrant named after the registrar, a brand-protection registrar or a privacy service is therefore treated as a proxy: its name never counts as the owner's, and its region is ignored. In the WHOIS fallback a privacy service may appear only as the "Registrant Name" (Network Solutions writes "PERFECT PRIVACY, LLC" there and leaves the organization empty); it is recognized there too.
 * **crt.sh is slow and flaky.** Its web API answers large queries with 502s and caps a result set at 10,000 rows. The tool queries crt.sh's public database first (50,000 rows per search) and falls back to the web API; web queries are retried, everything is cached, and failures show up under `-v` notes. Networks that block outbound port 5432 get the web API only.
 * **Live TLS evidence needs a direct connection.** Behind a TLS-intercepting proxy, the certificate the tool sees is the proxy's. The tool notices (no CT timestamps) and skips live-certificate comparisons, saying so in the notes. The CT-log evidence (`crtsh-org`) still works.
 * **Bot protection** on some sites answers the homepage fetch with 403. The redirect chain up to that point is still used.
