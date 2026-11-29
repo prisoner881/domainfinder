@@ -5,6 +5,21 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.7.1 — 2026-11-29
+
+### Fixed
+- **A malformed URL no longer wipes out a domain's fingerprint.** A link on a
+  candidate's homepage with an unclosed `[` made Python's URL parser raise
+  `ValueError: Invalid IPv6 URL`; the whole fingerprint was discarded, so the
+  domain was scored with no evidence at all. URLs from pages, redirects and
+  registry responses now go through `url_host()` / `join_url()`, which skip a
+  malformed URL instead of raising; a malformed redirect `Location` ends the
+  redirect chain at that hop.
+- **One failing collector no longer discards the others.** The RDAP, IP
+  RDAP, website and TLS parts of a fingerprint are independent; if one raises,
+  its error is recorded in the fingerprint's errors (and logged as a warning)
+  and the rest are kept.
+
 ## 1.7.0 — 2026-11-27
 
 ### Added

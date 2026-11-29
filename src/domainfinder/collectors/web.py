@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import html as htmllib
 import re
-from urllib.parse import urljoin, urlsplit
 
 from ..data import load as load_data
-from ..domains import registrable
+from ..domains import join_url, registrable, url_host
 from ..http import Http
 from ..models import WebInfo
 
@@ -32,9 +31,9 @@ def extract_canonical(html: str, base_url: str) -> str:
     for m in TAG.finditer(html[:300_000]):
         attrs = {a.group(1).lower(): (a.group(2) or a.group(3) or a.group(4) or "") for a in ATTR.finditer(m.group(2))}
         if m.group(1).lower() == "link" and "canonical" in attrs.get("rel", "").lower().split() and attrs.get("href"):
-            return urljoin(base_url, htmllib.unescape(attrs["href"]).strip())
+            return join_url(base_url, htmllib.unescape(attrs["href"]).strip())
         if m.group(1).lower() == "meta" and attrs.get("property", "").lower() == "og:url" and attrs.get("content"):
-            og = og or urljoin(base_url, htmllib.unescape(attrs["content"]).strip())
+            og = og or join_url(base_url, htmllib.unescape(attrs["content"]).strip())
     return og
 
 
@@ -54,8 +53,7 @@ def extract_links(html: str, base_url: str) -> list[str]:
         href = htmllib.unescape(m.group(1))
         if href.startswith(("mailto:", "tel:", "javascript:", "data:")):
             continue
-        url = urljoin(base_url, href)
-        host = urlsplit(url).hostname
+        host = url_host(join_url(base_url, href))
         if not host:
             continue
         rd = registrable(host)
@@ -116,7 +114,7 @@ async def _collect_web(domain: str, http: Http, apex_resolves: bool) -> WebInfo:
 def chain_domains(info: WebInfo) -> list[str]:
     out = []
     for u in info.chain:
-        rd = registrable(urlsplit(u).hostname or "")
+        rd = registrable(url_host(u))
         if rd and rd not in out:
             out.append(rd)
     return out
@@ -129,4 +127,4 @@ def own_page(info: WebInfo, domain: str) -> bool:
     if not info.fetched:
         return False
     url = info.final_url or (info.chain[-1] if info.chain else "")
-    return registrable(urlsplit(url).hostname or "") == domain
+    return registrable(url_host(url)) == domain
