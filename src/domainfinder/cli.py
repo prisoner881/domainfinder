@@ -63,7 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-crtsh-db", action="store_true",
                    help="query crt.sh through its web API only (default: its public database first, port 5432)")
     p.add_argument("--no-cache", action="store_true", help="ignore and do not write the on-disk cache")
-    p.add_argument("--cache-ttl", type=int, help="cache lifetime in hours (default 24)")
+    p.add_argument("--cache-ttl", type=int, help="how long cached answers are reused, in hours (default 720 = 30 days)")
     p.add_argument("--idn", choices=["unicode", "punycode"],
                    help="write internationalized domains readably (unicode, default) or in ASCII/Punycode; "
                         "CSV and JSON always carry both in domain_unicode / domain_ascii")

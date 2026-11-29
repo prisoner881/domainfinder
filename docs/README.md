@@ -8,7 +8,7 @@ domainfinder example.com
 
 No public source lists everything a company owns, so the tool does not try to be complete. It aims for **precision**: a domain reaches the main list only when independent evidence ties it to the seed. A domain that only *looks* related goes to a separate **needs review** list (for example, a name match plus a parking page). It never reaches the main list.
 
-Current version: **1.7.2** (see [CHANGELOG.md](CHANGELOG.md)). Every run starts with a small framed banner naming the tool and its version, printed on stderr so `--json` output stays clean. When stderr isn't a terminal (logs, pipes, CI), the banner is the plain line `domainfinder 1.7.2`. `domainfinder --version` prints that line too.
+Current version: **1.7.3** (see [CHANGELOG.md](CHANGELOG.md)). Every run starts with a small framed banner naming the tool and its version, printed on stderr so `--json` output stays clean. When stderr isn't a terminal (logs, pipes, CI), the banner is the plain line `domainfinder 1.7.3`. `domainfinder --version` prints that line too.
 
 Free sources work out of the box. WhoisXML API's reverse WHOIS turns on with an API key (a free account includes 500 credits). SecurityTrails and DomainTools are built in as switched-off stubs that turn on once their keys are configured.
 
@@ -330,20 +330,22 @@ RDAP is asked twice per domain: the registry (who the registrar is) and the regi
 
 ### Cache
 
-| Source | Fresh for | Why |
+**Every cached answer is reused for 30 days** by default (`DOMAINFINDER_CACHE_TTL_HOURS`, `--cache-ttl HOURS`; 720 hours). Reruns of the same seeds are fast and see the same data, which makes results comparable across versions. The price is that a change made in the last 30 days (a domain moved to new DNS, a new certificate, a new registrant) isn't seen until the answer expires. Lower the lifetime, or use `--no-cache` for one run, when current state matters more than speed.
+
+A few sources keep their answers longer than a shorter lifetime you set, because they are slow or quota-limited:
+
+| Source | Kept at least | Why |
 |---|---|---|
-| crt.sh (database and web API) | 3 days | Slow, frequent timeouts and 502s |
-| RDAP (registries, registrars, IP networks) | 3 days (IP networks 6, bootstrap files 7) | Rate limits on bulk lookups |
-| WHOIS (port 43, `.edu`) | 7 days | Often blocked by networks |
-| HackerTarget, ViewDNS | 7 days | Small daily quotas |
-| Wikidata, SEC EDGAR | 7 days | Robot policies, request-rate limits |
-| WhoisXML | 7 days | Paid credits |
-| Websites (homepage and redirects) | 24 hours (`DOMAINFINDER_CACHE_TTL_HOURS`, `--cache-ttl`) | Change often |
-| DNS | 6 hours | Changes often |
+| crt.sh certificates (downloaded by ID), IANA's WHOIS-server list | 30 days | Never change |
+| RDAP bootstrap files, WHOIS (port 43), HackerTarget, ViewDNS, Wikidata, SEC EDGAR, WhoisXML, GLEIF, IANA TLD list | 7 days | Small quotas, paid credits, robot policies, or slow |
+| RDAP domain answers, crt.sh searches | 3 days (IP networks 6) | Rate limits on bulk lookups |
+| DNS | 6 hours | |
+
+Live TLS certificates are fetched on every run; they aren't cached.
 
 * **Location.** `domainfinder-cache.sqlite` in the current directory, so it sits next to your results; set `DOMAINFINDER_CACHE_DIR` to keep it elsewhere. While a run is going, SQLite keeps two side files next to it (`-wal`, `-shm`). Delete the file to start fresh, or use `--no-cache` to ignore it for one run. Before 1.5.0 the cache lived in `~/.cache/domainfinder/`; that directory can be deleted.
 * **Error answers are never cached.** Some APIs report problems with HTTP 200 (HackerTarget's "API count exceeded", WhoisXML's "insufficient credits", an HTML error page from crt.sh); those answers are checked and not stored, so the next run asks again.
-* **Older answers when a lookup fails.** An answer past its freshness is kept for up to 30 days (`DOMAINFINDER_CACHE_MAX_STALE_DAYS`). If a fresh lookup then fails (timeout, rate limit, outage), the older answer is used instead and the `-v` notes say for which hosts. Websites and DNS never fall back: their current state is the evidence.
+* **Older answers when a lookup fails.** An answer past its lifetime is kept until it is 30 days old (`DOMAINFINDER_CACHE_MAX_STALE_DAYS`; never less than the lifetime itself). If a fresh lookup then fails (timeout, rate limit, outage), the older answer is used instead and the `-v` notes say for which hosts. Websites and DNS never fall back: their current state is the evidence.
 * **Size.** Values are compressed, and entries older than the 30-day limit are deleted when the cache is opened. The `-v` notes give the cache's path, size and how many answers it supplied.
 * **Several runs at once** can share the file (SQLite WAL mode). A write that still finds the file busy after 30 seconds is skipped, never fatal.
 

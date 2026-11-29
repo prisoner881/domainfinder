@@ -31,7 +31,8 @@ class Cache:
     def __init__(self, path: Path | None, ttl_seconds: int, enabled: bool = True,
                  max_stale: int = DEFAULT_MAX_STALE):
         self.ttl = ttl_seconds
-        self.max_stale = max_stale
+        # Never prune an answer that is still fresh.
+        self.max_stale = max(max_stale, ttl_seconds)
         self.enabled = enabled and path is not None
         self.path = path
         self._lock = threading.Lock()
@@ -82,10 +83,12 @@ class Cache:
             return None
 
     def get(self, key: str, ttl: int | None = None) -> Any | None:
-        """The cached value if it is at most `ttl` seconds old (default: the
-        cache's lifetime). A ttl of 0 means "any age"."""
+        """The cached value if it is still fresh. The cache's lifetime applies
+        to every answer; a caller's `ttl` is a minimum on top of it (a source
+        with a small quota keeps answers at least that long even when the
+        lifetime is set shorter). A ttl of 0 means "any age"."""
         row = self._row(key)
-        ttl = self.ttl if ttl is None else ttl
+        ttl = self.ttl if ttl is None else (0 if ttl == 0 else max(ttl, self.ttl))
         if row is None or (ttl and time.time() - row[0] > ttl):
             if self._db:
                 self.stats["miss"] += 1

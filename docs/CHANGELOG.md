@@ -5,6 +5,24 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.7.3 — 2026-11-29
+
+### Changed
+- **Cached answers are reused for 30 days by default.** One lifetime
+  (`DOMAINFINDER_CACHE_TTL_HOURS` / `--cache-ttl`, now 720 hours) applies to
+  every cached answer. Before, it covered only websites (24 hours) and each
+  source had its own shorter lifetime (DNS 6 hours, RDAP and crt.sh 3 days,
+  most others 7 days). A source's own lifetime is now a minimum on top of the
+  setting: quota-limited sources still keep answers at least 7 days if the
+  lifetime is set shorter. Expired answers kept for failed lookups are never
+  pruned before the lifetime ends. Reruns see the same data and are fast;
+  recent changes to a domain aren't seen until its answers expire (use a
+  shorter lifetime or `--no-cache` when that matters). Live TLS certificates
+  are still fetched on every run.
+- An existing `.env` copied from an older `.env.example` sets
+  `DOMAINFINDER_CACHE_TTL_HOURS=24`, which overrides the new default; change
+  it to 720 or remove the line.
+
 ## 1.7.2 — 2026-11-29
 
 ### Fixed
