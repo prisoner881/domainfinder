@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from .cache import CACHE_FILE, Cache
-from .collectors.gleif import seed_family
+from .collectors.gleif import prefer_named_parent, seed_family
 from .collectors.rdap import RdapClient
 from .config import Settings
 from .dns import Resolver
@@ -183,10 +183,20 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
         except Exception as e:  # noqa: BLE001 - GLEIF is enrichment; it must never sink the run
             log.debug("gleif lookup failed", exc_info=True)
             fam, why = None, f"lookup failed: {type(e).__name__}"
+        moved = ""
+        if fam:
+            try:
+                fam, moved = await prefer_named_parent(collectors.http, fam, label(seed))
+            except Exception:  # keep the entity found
+                log.debug("gleif parent lookup failed", exc_info=True)
+            if moved and not any_match_name(fam.entity.legal_name, org_names):
+                org_names.append(fam.entity.legal_name)
         if fam:
             gleif_note = (f"gleif: {fam.entity.legal_name} (LEI {fam.entity.lei}); {len(fam.children)} consolidated "
                           f"subsidiar{'y' if len(fam.children) == 1 else 'ies'} listed, whose names count as the "
                           f"organization's")
+            if moved:
+                gleif_note += f"; {moved}"
             if fam.parent():
                 gleif_note += f"; IT IS ITSELF A SUBSIDIARY OF {fam.parent().legal_name} (LEI {fam.parent().lei})"
             # Another of the seed's names may be a subsidiary of the entity found

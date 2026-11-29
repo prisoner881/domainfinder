@@ -160,7 +160,14 @@ def print_table(rep: RunReport, console, *, include_review: bool = True, verbose
     console.print(f"[bold]Seed[/bold] {display(rep.seed, idn)}")
     console.print(f"  organization: {', '.join(rep.org_names) or '[yellow]unknown (pass --org)[/yellow]'}")
     if fp.rdap.registrar:
-        console.print(f"  registrar: {fp.rdap.registrar}  registrant region: {fp.rdap.region_key() or '-'}")
+        from .data import load as load_data
+
+        if load_data().is_proxy_registrant(fp.rdap.registrant_org, fp.rdap.registrar):
+            # A privacy service's address says nothing about the owner.
+            who = f"privacy proxy ({fp.rdap.registrant_org})"
+        else:
+            who = f"registrant region: {fp.rdap.region_key() or '-'}"
+        console.print(f"  registrar: {fp.rdap.registrar}  {who}")
     console.print(f"  nameservers: {', '.join(fp.ns) or '-'}")
     if fp.mail_tenants:
         console.print(f"  mail tenant: {', '.join(fp.mail_tenants)}")

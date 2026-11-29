@@ -95,7 +95,7 @@ def check_root(supplied: str, fp: Fingerprint) -> RootCheck:
     if parking or fp.web.parking_marker:
         why = parking[0] if parking else f"page says '{fp.web.parking_marker}'"
         rc.reasons.append(f"it is parked or for sale ({why})")
-    held = bool(set(fp.a) & data.holding_ips) or (bool(fp.ns) and all(data.is_holding_ns(h) for h in fp.ns))
+    held = data.is_held(fp.a, fp.aaaa, fp.mx, fp.ns, fp.www_cname)
     to_registrar = bool(later) and registrar_site(later[-1], fp.rdap.registrar)
     if (held or to_registrar) and not (parking or fp.web.parking_marker):
         rc.reasons.append("it is a registrar holding page (registered but not in use)")

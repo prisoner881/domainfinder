@@ -23,7 +23,7 @@ import unicodedata
 from dataclasses import dataclass, field
 
 from ..http import Http, json_answer
-from ..orgnames import is_meaningful, normalize
+from ..orgnames import brand_fit, is_meaningful, normalize
 
 API = "https://api.gleif.org/api/v1"
 TTL = 7 * 86400
@@ -179,6 +179,24 @@ async def seed_family(http: Http, org_names: list[str], country: str = "") -> tu
             return fam, ""
         reasons.append(why)
     return None, "; ".join(dict.fromkeys(reasons)) or "no organization name to look up"
+
+
+async def prefer_named_parent(http: Http, fam: Family, brand: str) -> tuple[Family, str]:
+    """When the seed's domain is named after the entity's parent rather than
+    the entity (freshexample.com, whose certificates name the operating
+    subsidiary "Example Fresh Produce N.A., Inc." of "Fresh Example Produce
+    Inc."), the parent is the seed's organization: return the parent's family
+    and a note. Otherwise the family as found."""
+    def fit(e: Entity) -> int:
+        return max((brand_fit(n, brand) for n in (e.legal_name, *e.other_names)), default=0)
+
+    own = fit(fam.entity)
+    for parent in (fam.direct_parent, fam.ultimate_parent):
+        if parent and parent.lei != fam.entity.lei and fit(parent) > own:
+            up = await family(http, parent)
+            return up, (f"{fam.entity.legal_name} is a subsidiary of {parent.legal_name}, and the seed's domain is "
+                        f"named after {parent.legal_name}, so it is taken as the seed's organization")
+    return fam, ""
 
 
 async def name_outside_family(http: Http, name: str, fam: Family) -> Entity | None:

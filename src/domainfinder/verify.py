@@ -56,6 +56,7 @@ WEIGHTS = {
     "held_brand": 55,
     "held": 40,
     "held_brand_registrar": 35,
+    "registrar_dns": 25,
     "brand_label": 5,
     "brand_org": 10,
     "subsidiary": 10,
@@ -102,7 +103,8 @@ CHANNELS = {
     "website": ("redirect", "csp_trust", "csp_trust_brand", "csp_trust_one", "analytics",
                 "seed_link", "seed_link_brand"),
     "registration": ("rdap_org", "whois_org", "whois_email", "whois_email_same", "whois_phone", "whois_street",
-                     "registrar_region", "registrar_brand", "held_brand", "held", "held_brand_registrar", "brand_org"),
+                     "registrar_region", "registrar_brand", "held_brand", "held", "held_brand_registrar", "brand_org",
+                     "registrar_dns"),
     "name": ("brand_label", "subsidiary"),
 }
 CHANNEL_OF = {k: ch for ch, kinds in CHANNELS.items() for k in kinds}
@@ -458,8 +460,7 @@ class Scorer:
             else:
                 add("registrar_region", I, f"same registrar ({cr.registrar}) and region ({cr.region_key()}); mass-market registrar", 0)
 
-        held_infra = bool(set(fp.a) & self.data.holding_ips) or (
-            bool(fp.ns) and all(self.data.is_holding_ns(h) for h in fp.ns))
+        held_infra = self.data.is_held(fp.a, fp.aaaa, fp.mx, fp.ns, fp.www_cname)
         if (same_registrar and brand_registrar and not registrar_inferred and not (same_registrar and same_region)
                 and not (sr.region_key() and cr.region_key()) and not held_infra):
             # Brand-protection registrars serve corporate clients only. With the
@@ -469,9 +470,7 @@ class Scorer:
         self._whois_contacts(fp, verified, add)
 
         # --- holding page (registered, unused) ---------------------------------------
-        held = bool(set(fp.a) & self.data.holding_ips) or (
-            bool(fp.ns) and all(self.data.is_holding_ns(h) for h in fp.ns)
-        ) or bool(flags.get("registrar_redirect") and brand_registrar)
+        held = held_infra or bool(flags.get("registrar_redirect") and brand_registrar)
         org_label = self._org_name_label(d)
         brand = self._brand_in(d) or org_label
         if held:
@@ -493,6 +492,12 @@ class Scorer:
                     f"(registrant region {cr.region_key() or 'unknown'} ≠ {sr.region_key() or 'unknown'})")
             else:
                 add("held_other", I, "registrar holding page", 0)
+        elif (fp.ns and all(self.data.is_holding_ns(h) for h in fp.ns) and holder
+              and holder in normalize(sr.registrar).split() and self.data.is_brand_registrar(sr.registrar)):
+            # In use, on the managed DNS of the seed's own brand-protection
+            # registrar, which runs DNS for its corporate clients only.
+            add("registrar_dns", M, f"DNS run by the seed's brand-protection registrar ({sr.registrar}), "
+                "a service for its corporate clients only")
 
         # --- parking --------------------------------------------------------------------
         park = [h for h in fp.ns if data.is_parking_host(h)]

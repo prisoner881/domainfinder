@@ -61,6 +61,64 @@ def any_match(name: str, names: list[str]) -> str | None:
     return None
 
 
+# Placeholder values that certificate tools and registration forms fill in
+# when nobody types an organization (OpenSSL's "Internet Widgits Pty Ltd" and
+# "Default Company Ltd", "SomeOrganization", "Unspecified", ...), compared
+# after normalization.
+PLACEHOLDER_ORGS = {
+    "none", "n a", "na", "null", "private", "personal", "individual", "unspecified", "unknown",
+    "not applicable", "not available", "tbd", "default", "internet widgits", "someorganization",
+    "some organization", "organization", "organisation", "my company", "your company", "company name",
+    "localhost", "example", "test", "acme",
+}
+
+
 def is_meaningful(name: str) -> bool:
     n = normalize(name)
-    return len(n) >= 3 and n not in {"none", "n a", "na", "null", "private", "personal", "individual"}
+    return len(n) >= 3 and n not in PLACEHOLDER_ORGS
+
+
+def brand_fit(org: str, brand: str) -> int:
+    """How well an organization name fits a domain label, best first:
+    4 = the name is the label ('ZDP Ltd' for zdp), 3 = the name starts with
+    the label ('Fresh Monte Produce Inc.' for freshmonte), 2 = its initials
+    ('Zyntara Data Processing' for zdp), 1 = the label starts a later word
+    or is made of the name's whole words in another order ('Monte Fresh
+    Produce N.A.' for freshmonte), 0 = no fit."""
+    brand = (brand or "").lower()
+    toks = normalize(org).split()
+    if len(brand) < 3 or not toks:
+        return 0
+    flat = "".join(toks)
+    if flat == brand:
+        return 4
+    if flat.startswith(brand):
+        return 3
+    if "".join(t[0] for t in toks) == brand:
+        return 2
+    starts, i = [], 0
+    for t in toks:
+        starts.append(i)
+        i += len(t)
+    if any(flat.startswith(brand, s) for s in starts):
+        return 1
+    words = {t for t in toks if len(t) >= 2}
+    reach = [True] + [False] * len(brand)  # brand[:k] is made of whole words
+    for k in range(len(brand)):
+        if reach[k]:
+            for w in words:
+                if brand.startswith(w, k):
+                    reach[k + len(w)] = True
+    return 1 if reach[-1] else 0
+
+
+def org_fits_brand(org: str, brand: str) -> bool:
+    """Does an organization name plausibly belong to a domain label?
+
+    'Dole Food Company, Inc.' fits 'dole' (the label starts a word),
+    'Zyntara Data Processing, Inc.' fits 'zdp' (initials), and
+    'Del Monte Fresh Produce N.A., Inc.' fits 'freshdelmonte' (the label is
+    made of whole words of the name, in any order). 'Salesforce, Inc.' does
+    not fit 'rayonier', and 'Education Partners' does not fit 'cat' (only
+    inside a word)."""
+    return brand_fit(org, brand) > 0

@@ -5,6 +5,50 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.7.4 — 2026-11-29
+
+Found by the first batch of the multi-sector validation run.
+
+### Fixed
+- **A live domain on a brand-protection registrar's DNS is no longer
+  "held".** MarkMonitor and CSC run live DNS for their clients' active
+  domains on the same nameservers they use for parked ones. A domain counted
+  as held whenever all its nameservers were the registrar's, so a seed on
+  MarkMonitor DNS serving a real website was reported as "a registrar holding
+  page" (with the wrong-root-domain warning), and its active sites were
+  labeled held/inactive. A domain is now held only on a holding-page address,
+  or on holding nameservers with nothing published (no website, no mail).
+- **The seed's organization from certificates, second try.** 1.7.2 accepted
+  only certificates for the seed's own site, which lost real names: many
+  companies use DV certificates on their main site and OV certificates in
+  their own name on internal subdomains. A subdomain's certificate now counts
+  when its organization fits the seed's name (the domain label starts a word
+  of the name, is its initials, or is made of its whole words); a service
+  provider's certificate on a subdomain still doesn't.
+- **Placeholder organization names are ignored.** "Unspecified",
+  "Unknown", OpenSSL's "Internet Widgits Pty Ltd" and "Default Company Ltd",
+  "SomeOrganization" and similar defaults in certificates and registrations
+  no longer count as another organization (a certificate "issued to
+  Unspecified" cost a domain 20 points).
+- **A privacy proxy is named as such in the seed header.** The header showed
+  the proxy's address as the registrant region (for example "FL, US" for
+  Network Solutions' privacy service on every domain it covers); it now says
+  "privacy proxy (name)". Scoring already ignored proxy regions.
+
+### Added
+- **DNS run by the seed's brand-protection registrar** (`registrar_dns`,
+  medium, 25, registration channel): a domain in use on the managed DNS of
+  the seed's own brand-protection registrar, which serves only its corporate
+  clients. With a redirect to the seed, enough for owned; alone, not.
+- **GLEIF: a domain named after the entity's parent belongs to the parent.**
+  When the organization found for the seed is a subsidiary whose parent's
+  name fits the seed's domain better than its own (certificates of
+  freshexample.com name the operating subsidiary "Example Fresh Produce N.A.,
+  Inc."; the parent is "Fresh Example Produce Inc."), the parent is taken as
+  the seed's organization, its family is used, and no subsidiary warning is
+  shown. A subsidiary whose own name fits the domain at least as well (adp
+  for "ADP Ltd") keeps the warning.
+
 ## 1.7.3 — 2026-11-29
 
 ### Changed
