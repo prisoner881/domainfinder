@@ -32,7 +32,7 @@ def default_cache_dir() -> Path:
 class Settings:
     dns_mode: str = "auto"
     cache_dir: Path = field(default_factory=default_cache_dir)
-    cache_ttl_hours: int = 24
+    cache_ttl_hours: int = 720  # 30 days
     cache_max_stale_days: int = 30
     use_cache: bool = True
     concurrency: int = 12
@@ -76,7 +76,7 @@ class Settings:
         return cls(
             dns_mode=_env("DOMAINFINDER_DNS_MODE", "auto") or "auto",
             cache_dir=Path(cache_dir) if cache_dir else default_cache_dir(),
-            cache_ttl_hours=_int("DOMAINFINDER_CACHE_TTL_HOURS", 24),
+            cache_ttl_hours=_int("DOMAINFINDER_CACHE_TTL_HOURS", 720),
             cache_max_stale_days=_int("DOMAINFINDER_CACHE_MAX_STALE_DAYS", 30),
             concurrency=_int("DOMAINFINDER_CONCURRENCY", 12),
             high_threshold=_int("DOMAINFINDER_HIGH_THRESHOLD", 70),
