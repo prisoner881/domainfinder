@@ -67,6 +67,19 @@ class ReferenceData:
     def is_holding_ns(self, host: str) -> bool:
         return _host_matches(host, list(self.holding_ns))
 
+    def is_held(self, a: list[str], aaaa: list[str], mx: list[str], ns: list[str],
+                www_cname: list[str] | None = None) -> bool:
+        """Registered but unused: on a registrar's holding page address, or on
+        its holding nameservers with nothing published (no website, no mail).
+        Brand-protection registrars also run live DNS for their clients'
+        active domains on the same nameservers, so the nameservers alone don't
+        make a domain held: one that resolves to its own servers or receives
+        mail is in use."""
+        if set(a) & self.holding_ips:
+            return True
+        on_holding_ns = bool(ns) and all(self.is_holding_ns(h) for h in ns)
+        return on_holding_ns and not (a or aaaa or mx or www_cname)
+
     def holding_registrar(self, ips: list[str], ns: list[str]) -> str:
         """The registrar whose holding infrastructure parks a domain ("" if none)."""
         for ip in ips:

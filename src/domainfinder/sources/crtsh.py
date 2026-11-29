@@ -9,10 +9,10 @@ import re
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
-from ..domains import registrable
+from ..domains import label, registrable
 from ..http import Http, json_answer
 from ..models import Candidate
-from ..orgnames import same_org
+from ..orgnames import org_fits_brand, same_org
 from .base import CtOrgHit, Source, SourceContext, make_candidates
 
 log = logging.getLogger(__name__)
@@ -195,32 +195,38 @@ class CrtshDomainSource(Source):
         return out
 
 
-async def seed_org_from_ct(http: Http, seed: str, timeout: float = 120.0, max_certs: int = 4) -> list[str]:
-    """The seed's legal name from Subject O= of recent OV/EV certificates for
-    the seed's own site: certificates that name the seed itself or www.seed.
+async def seed_org_from_ct(http: Http, seed: str, timeout: float = 120.0, max_certs: int = 6) -> list[str]:
+    """The seed's legal name from Subject O= of its recent OV/EV certificates.
 
-    Certificates for other subdomains don't count. Those names are often
-    delegated to service providers (marketing, e-mail, help-desk and survey
-    platforms), whose certificates carry the provider's own organization: a
-    seed with only DV certificates on its own site and a marketing platform's
-    OV certificates on click.hunting.example.com would otherwise be taken for
-    the platform, and every one of the platform's customers would become a
-    candidate."""
+    A certificate for the seed's own site (the seed itself, www.seed or a
+    wildcard for it) always counts. A certificate for another subdomain counts
+    only when its organization name fits the seed's name (org_fits_brand):
+    such names are often delegated to service providers (marketing, e-mail,
+    help-desk platforms) whose certificates carry the provider's own
+    organization. A seed with DV certificates on its own site and a marketing
+    platform's OV certificates on click.mail.example.com would otherwise be
+    taken for the platform, and the platform's customers would become
+    candidates; "Example Foods, Inc." on intranet.example.com still names it."""
     rows = await crtsh_json(http, {"q": seed, "exclude": "expired"}, timeout)
     if not rows:
         return []
     own_site = {seed, "www." + seed}
-    picks = []
-    for row in sorted(rows, key=lambda r: str(r.get("not_before") or ""), reverse=True):
+    brand = label(seed)
+
+    def is_own(row) -> bool:
         names = {str(n).strip().lower().lstrip("*.") for n in
                  [row.get("common_name") or "", *str(row.get("name_value") or "").split("\n")]}
-        if not names & own_site:
+        return bool(names & own_site)
+
+    candidates = []
+    for row in rows:
+        cn = str(row.get("common_name") or "").lower()
+        if registrable(cn.lstrip("*.")) != seed or DV_ISSUERS.search(str(row.get("issuer_name") or "")):
             continue
-        if DV_ISSUERS.search(str(row.get("issuer_name") or "")):
-            continue
-        picks.append(row.get("id"))
-        if len(picks) >= max_certs:
-            break
+        candidates.append((is_own(row), str(row.get("not_before") or ""), row.get("id")))
+    # The seed's own site first, then the newest.
+    candidates.sort(key=lambda c: (c[0], c[1]), reverse=True)
+    picks = [(own, cid) for own, _, cid in candidates[:max_certs] if cid]
     orgs: Counter[str] = Counter()
 
     from .crtsh_db import CURRENT
@@ -253,7 +259,7 @@ async def seed_org_from_ct(http: Http, seed: str, timeout: float = 120.0, max_ce
         except (ValueError, IndexError):
             return None
 
-    for o in await asyncio.gather(*(one(c) for c in picks if c)):
-        if o:
+    for (own, _), o in zip(picks, await asyncio.gather(*(one(cid) for _, cid in picks))):
+        if o and (own or org_fits_brand(o, brand)):
             orgs[o] += 1
     return [o for o, _ in orgs.most_common()]
