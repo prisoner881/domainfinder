@@ -5,6 +5,31 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.7.5 — 2026-11-29
+
+Found by the per-company audit of the validation run (sector 11, on 1.7.4).
+
+### Fixed
+- **A regional sibling of the seed's organization is no longer "a different
+  organization".** 1.7.4 let a certificate's organization fit the seed's
+  label with its words in another order ("Monte Fresh Produce N.A., Inc."
+  for `freshmonte`), but a registrant or certificate name was only "the
+  brand" when its first words spelled the label in order. The company's own
+  Hong Kong subsidiary, registrant of its Asian ccTLDs ("Monte Fresh Produce
+  (HK) Ltd"), therefore cost each of those domains 40 points. A name whose
+  leading words, all of them and each once, spell the label in any order now
+  carries the brand: weak evidence, neither a match nor a conflict.
+  "Groupe ZDP" still does not, nor does a name with another word in between.
+- **A privacy service named only in WHOIS's "Registrant Name" is a proxy.**
+  When RDAP is unavailable (for example while a registrar rate-limits us),
+  the WHOIS fallback read only "Registrant Organization". Network Solutions
+  leaves that empty and writes "PERFECT PRIVACY, LLC" as the name, so the
+  proxy went unrecognized: the seed header showed its Jacksonville address
+  as the registrant region ("FL, US"), and two domains behind the same
+  proxy counted as the same registrant region (the flag that keeps a parked
+  look-alike in review). The proxy's name is now kept as the registrant
+  organization, as RDAP does, and treated as a proxy everywhere.
+
 ## 1.7.4 — 2026-11-29
 
 Found by the first batch of the multi-sector validation run.

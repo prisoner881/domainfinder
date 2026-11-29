@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
+from itertools import permutations
 from urllib.parse import urlsplit
 
 from .collectors.dnsinfo import rname_domain
@@ -651,6 +652,10 @@ class Scorer:
         # 'Informa D&B SA' → 'informa d b sa': brand 'informadb' is its first
         # words run together. Whole words only, never part of one.
         heads = {"".join(toks[:k]) for k in range(1, min(len(toks), 4) + 1)}
+        # 'Monte Fresh Produce (HK) Ltd' for brand 'freshmonte': the leading
+        # words, all of them and each once, spell the brand in another order
+        # (a regional sibling of 'Monte Fresh Produce N.A., Inc.').
+        heads |= {"".join(p) for k in range(2, min(len(toks), 4) + 1) for p in permutations(toks[:k])}
         return bool(toks) and any(len(b) >= 3 and b in heads for b in self.seed.brand_labels)
 
     def _org_name_label(self, domain: str) -> str:
