@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass, field
 
 from .cache import Cache
@@ -13,7 +14,11 @@ log = logging.getLogger(__name__)
 
 RTYPES = {"A": 1, "NS": 2, "CNAME": 5, "SOA": 6, "MX": 15, "TXT": 16, "AAAA": 28}
 DOH_ENDPOINTS = ("https://dns.google/resolve", "https://cloudflare-dns.com/dns-query")
-DNS_TTL = 6 * 3600
+# DNS answers are cached for the TTL the DNS itself gives them: the records'
+# TTL, or for "no such name / no such record" the zone's negative-caching TTL
+# (SOA). When a resolver reports none, this short default is used.
+DEFAULT_TTL = 300
+MAX_TTL = 7 * 86400
 
 
 @dataclass
@@ -21,6 +26,7 @@ class DnsAnswer:
     status: str  # ok | nxdomain | nodata | error
     records: list[str] = field(default_factory=list)
     error: str = ""
+    ttl: int = 0  # seconds the DNS says this answer may be cached; 0 = unknown
 
     @property
     def exists(self) -> bool:
@@ -39,6 +45,35 @@ def _norm(rtype: str, data: str) -> str:
     if rtype == "TXT":
         return _txt_join(data)
     return data.strip().rstrip(".").lower() if rtype in ("NS", "CNAME") else data.strip()
+
+
+def _cap(ttl) -> int:
+    try:
+        return max(0, min(int(ttl), MAX_TTL))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _negative_ttl_dnspython(response) -> int:
+    """Negative-caching TTL of a dnspython response: min(SOA TTL, SOA minimum)
+    from the authority section (RFC 2308)."""
+    import dns.rdatatype
+
+    for rrset in getattr(response, "authority", None) or []:
+        if rrset.rdtype == dns.rdatatype.SOA and len(rrset):
+            return _cap(min(rrset.ttl, rrset[0].minimum))
+    return 0
+
+
+def _negative_ttl_doh(d: dict) -> int:
+    for a in d.get("Authority") or []:
+        if a.get("type") == RTYPES["SOA"]:
+            bits = str(a.get("data", "")).split()
+            ttl = _cap(a.get("TTL"))
+            if len(bits) >= 7 and bits[6].isdigit():
+                return min(ttl, _cap(bits[6])) if ttl else _cap(bits[6])
+            return ttl
+    return 0
 
 
 class Resolver:
@@ -61,12 +96,17 @@ class Resolver:
         r.lifetime = self.timeout
         try:
             ans = await r.resolve(name, rtype, raise_on_no_answer=False)
-        except dns.resolver.NXDOMAIN:
-            return DnsAnswer("nxdomain")
+        except dns.resolver.NXDOMAIN as e:
+            ttl = 0
+            try:
+                ttl = min((_negative_ttl_dnspython(resp) for resp in e.responses().values()), default=0)
+            except Exception:  # noqa: BLE001 - the TTL is a nicety; the answer stands
+                ttl = 0
+            return DnsAnswer("nxdomain", ttl=ttl)
         except (dns.exception.DNSException, OSError) as e:
             return DnsAnswer("error", error=f"{type(e).__name__}: {e}"[:200])
         if ans.rrset is None:
-            return DnsAnswer("nodata")
+            return DnsAnswer("nodata", ttl=_negative_ttl_dnspython(ans.response))
         out = []
         for rr in ans.rrset:
             if rtype == "TXT":
@@ -77,7 +117,7 @@ class Resolver:
                 out.append(f"{str(rr.mname).rstrip('.').lower()} {str(rr.rname).rstrip('.').lower()} {rr.serial}")
             else:
                 out.append(_norm(rtype, rr.to_text()))
-        return DnsAnswer("ok", out)
+        return DnsAnswer("ok", out, ttl=_cap(ans.rrset.ttl))
 
     async def _doh(self, name: str, rtype: str) -> DnsAnswer:
         want = RTYPES[rtype]
@@ -101,13 +141,15 @@ class Resolver:
                 continue
             st = d.get("Status")
             if st == 3:
-                return DnsAnswer("nxdomain")
+                return DnsAnswer("nxdomain", ttl=_negative_ttl_doh(d))
             if st not in (0, None):
                 last_err = f"{ep}: rcode {st}"
                 if st == 2:  # SERVFAIL: try the other endpoint
                     continue
                 return DnsAnswer("error", error=last_err)
-            recs = [_norm(rtype, a.get("data", "")) for a in d.get("Answer") or [] if a.get("type") == want]
+            answers = [a for a in d.get("Answer") or [] if a.get("type") == want]
+            recs = [_norm(rtype, a.get("data", "")) for a in answers]
+            ttls = [_cap(a.get("TTL")) for a in d.get("Answer") or [] if a.get("TTL") is not None]
             if rtype == "MX":
                 recs = [" ".join([p.split()[0], p.split()[1].rstrip(".").lower()]) for p in recs if len(p.split()) == 2]
             if rtype == "SOA":
@@ -117,7 +159,9 @@ class Resolver:
                     if len(bits) >= 3:
                         fixed.append(f"{bits[0].rstrip('.').lower()} {bits[1].rstrip('.').lower()} {bits[2]}")
                 recs = fixed
-            return DnsAnswer("ok" if recs else "nodata", recs)
+            if recs:
+                return DnsAnswer("ok", recs, ttl=min(ttls) if ttls else 0)
+            return DnsAnswer("nodata", ttl=_negative_ttl_doh(d))
         return DnsAnswer("error", error=last_err)
 
     async def authoritative_ns(self, domain: str, nameservers: list[str], max_servers: int = 3) -> DnsAnswer:
@@ -137,9 +181,9 @@ class Resolver:
         import dns.rdatatype
 
         key = f"dns-auth {domain.lower()} NS"
-        cached = self.cache.get(key, DNS_TTL)
+        cached = self._cached(key)
         if cached is not None:
-            return DnsAnswer(**cached)
+            return cached
         if self._auth_failures >= self.auth_max_failures:  # direct DNS looks blocked on this network
             return DnsAnswer("error", error="direct DNS queries are not getting answers on this network")
         last = "no nameserver answered"
@@ -156,12 +200,12 @@ class Resolver:
                 if resp.rcode() != dns.rcode.NOERROR or not (resp.flags & dns.flags.AA):
                     last = f"{host}: not authoritative"
                     continue
-                recs = sorted({_norm("NS", rr.to_text()) for rrset in resp.answer
-                               if rrset.rdtype == dns.rdatatype.NS for rr in rrset})
+                ns_sets = [rrset for rrset in resp.answer if rrset.rdtype == dns.rdatatype.NS]
+                recs = sorted({_norm("NS", rr.to_text()) for rrset in ns_sets for rr in rrset})
                 if recs:
                     self._auth_failures = 0
-                    ans = DnsAnswer("ok", recs)
-                    self.cache.set(key, ans.__dict__)
+                    ans = DnsAnswer("ok", recs, ttl=_cap(min(rrset.ttl for rrset in ns_sets)))
+                    self._store(key, ans)
                     return ans
                 last = f"{host}: empty answer"
         self._auth_failures += 1
@@ -178,16 +222,33 @@ class Resolver:
             log.info("DNS mode: %s", self._effective)
             return self._effective
 
+    def _cached(self, key: str) -> DnsAnswer | None:
+        """A cached answer still within its own DNS TTL. Answers cached before
+        1.7.3 carry no expiry and count as expired."""
+        v = self.cache.get(key, 0)
+        if not isinstance(v, dict) or "exp" not in v or "a" not in v:
+            return None
+        if float(v["exp"]) <= time.time():
+            return None
+        try:
+            return DnsAnswer(**v["a"])
+        except TypeError:
+            return None
+
+    def _store(self, key: str, ans: DnsAnswer) -> None:
+        ttl = ans.ttl or DEFAULT_TTL
+        self.cache.set(key, {"a": ans.__dict__, "exp": time.time() + ttl})
+
     async def query(self, name: str, rtype: str) -> DnsAnswer:
         rtype = rtype.upper()
         key = f"dns {name.lower()} {rtype}"
-        cached = self.cache.get(key, DNS_TTL)
+        cached = self._cached(key)
         if cached is not None:
-            return DnsAnswer(**cached)
+            return cached
         mode = await self._pick_mode()
         ans = await (self._system(name, rtype) if mode == "system" else self._doh(name, rtype))
         if ans.status == "error" and mode == "system":
             ans = await self._doh(name, rtype)
         if ans.status != "error":
-            self.cache.set(key, ans.__dict__)
+            self._store(key, ans)
         return ans

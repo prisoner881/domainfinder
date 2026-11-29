@@ -330,16 +330,17 @@ RDAP is asked twice per domain: the registry (who the registrar is) and the regi
 
 ### Cache
 
-**Every cached answer is reused for 30 days** by default (`DOMAINFINDER_CACHE_TTL_HOURS`, `--cache-ttl HOURS`; 720 hours). Reruns of the same seeds are fast and see the same data, which makes results comparable across versions. The price is that a change made in the last 30 days (a domain moved to new DNS, a new certificate, a new registrant) isn't seen until the answer expires. Lower the lifetime, or use `--no-cache` for one run, when current state matters more than speed.
+**DNS answers are cached for as long as the DNS says**: the records' own TTL, or for "no such name" and "no such record" the zone's negative-caching TTL from its SOA record (RFC 2308); 5 minutes when a resolver reports no TTL. DNS changes are therefore seen as soon as they could be.
 
-A few sources keep their answers longer than a shorter lifetime you set, because they are slow or quota-limited:
+**Every other cached answer is reused for 30 days** by default (`DOMAINFINDER_CACHE_TTL_HOURS`, `--cache-ttl HOURS`; 720 hours). Reruns of the same seeds are fast and see the same registration, certificate-log and website data, which makes results comparable across versions. The price is that a change made in the last 30 days (a new registrant, a new certificate in the logs, a changed homepage) isn't seen until the answer expires. Lower the lifetime, or use `--no-cache` for one run, when current state matters more than speed.
+
+If you set a shorter lifetime, a few sources still keep their answers longer, because they are slow or quota-limited:
 
 | Source | Kept at least | Why |
 |---|---|---|
 | crt.sh certificates (downloaded by ID), IANA's WHOIS-server list | 30 days | Never change |
 | RDAP bootstrap files, WHOIS (port 43), HackerTarget, ViewDNS, Wikidata, SEC EDGAR, WhoisXML, GLEIF, IANA TLD list | 7 days | Small quotas, paid credits, robot policies, or slow |
 | RDAP domain answers, crt.sh searches | 3 days (IP networks 6) | Rate limits on bulk lookups |
-| DNS | 6 hours | |
 
 Live TLS certificates are fetched on every run; they aren't cached.
 
