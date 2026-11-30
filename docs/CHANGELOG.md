@@ -5,6 +5,35 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.8.3 — 2026-11-29
+
+Found by the research-based audit of the validation run (sector 21, on 1.8.2).
+
+### Fixed
+- **Truncated reverse-NS lists lost most of the seed's domains.** HackerTarget's
+  free tier answers at most 500 domains per nameserver host, alphabetically.
+  On a large managed-DNS pool every list is cut off, each at a different
+  point in the alphabet, and intersecting them kept only the shortest list's
+  stretch: an oil major's run found 16 of its domains, all sorting before
+  "ap…", and missed dozens on the same nameserver set (its ticker domain, an
+  acquired company's domain, regional sites). Capped lists are now merged,
+  and each listed domain's own NS set is checked against the seed's (Jaccard
+  0.5, the scorer's lowest bar), so other tenants of the pool drop out
+  before verification. The report warns where each list stopped; domains
+  later in the alphabet still aren't seen (the free tier's limit).
+- **GoDaddy Corporate Domains' client DNS** (`gcd-dns.com`) counts as a
+  brand-protection registrar's DNS, like MarkMonitor's and CSC's: a seed at
+  that registrar now gets `registrar_dns` evidence for domains in use there
+  (a mining company's ccTLDs redirecting to its site stayed in review).
+- **CSC's holding page.** Defensive registrations CSC parks for its clients
+  resolve to its holding-page addresses (165.160.13.20 and .15.20, CSC's own
+  network) with mail to its catch-all. Only CSC's nameservers were known, so
+  these looked like live sites with weak evidence and were rejected; they now
+  count as held at the registrar, which with the brand name and the seed at
+  the same registrar is worth a human look, as for MarkMonitor.
+- **`.eu` and `.asia` are tried** in the TLD sweep. An energy company's `.eu`
+  domain resolves into its own address block but was never a candidate.
+
 ## 1.8.2 — 2026-11-29
 
 Found by the per-company audit of the validation run (sector 21, on 1.8.1).

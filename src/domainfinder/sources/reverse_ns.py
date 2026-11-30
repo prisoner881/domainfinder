@@ -15,6 +15,9 @@ TTL = 7 * 86400
 # A nameserver host serving at least this many domains is shared DNS
 # infrastructure (a DNS provider, possibly the seed's own DNS service).
 SHARED_NS_COUNT = 200
+# HackerTarget's free tier answers at most this many domains per query,
+# alphabetically: a full list is a truncated one.
+HT_CAP = 500
 
 
 def pivot_hosts(ns: list[str], seed: str, limit: int = 3) -> tuple[list[str], str]:
@@ -57,6 +60,26 @@ def combine(results: list[set[str]], how: str) -> set[str]:
 
 
 
+async def same_ns_set(ctx: SourceContext, domains: list[str], min_jaccard: float = 0.5,
+                      concurrency: int = 20) -> set[str]:
+    """The domains whose delegated NS set overlaps the seed's by at least
+    `min_jaccard` (one NS query each, cached)."""
+    import asyncio
+
+    seed_ns = {h.lower().rstrip(".") for h in ctx.seed.ns}
+    sem = asyncio.Semaphore(concurrency)
+
+    async def check(d: str) -> str | None:
+        async with sem:
+            ans = await ctx.resolver.query(d, "NS")
+        ns = {h.lower().rstrip(".") for h in ans.records}
+        if ns and seed_ns and len(ns & seed_ns) / len(ns | seed_ns) >= min_jaccard:
+            return d
+        return None
+
+    return {d for d in await asyncio.gather(*(check(d) for d in domains)) if d}
+
+
 def hackertarget_error(body: str) -> bool:
     """HackerTarget reports quota and input errors as text with HTTP 200."""
     b = body.strip().lower()
@@ -78,6 +101,7 @@ class HackerTargetSource(Source):
             ctx.notes.append("hackertarget: seed NS is shared hosting; reverse NS skipped")
             return []
         results = []
+        capped: list[tuple[str, str]] = []  # (host, last name returned) for lists cut at the free-tier cap
         for h in hosts:
             r = await ctx.http.get("https://api.hackertarget.com/findshareddns/", params={"q": h}, ttl=TTL, retries=1,
                                    valid=lambda resp: not hackertarget_error(resp.text))
@@ -85,7 +109,10 @@ class HackerTargetSource(Source):
             if not r.ok or hackertarget_error(body):
                 ctx.notes.append(f"hackertarget: {h}: {body[:80] or r.status}")
                 break
-            found = {d for d in (registrable(x) for x in body.splitlines()) if d}
+            lines = [x.strip() for x in body.splitlines() if x.strip()]
+            found = {d for d in (registrable(x) for x in lines) if d}
+            if len(lines) >= HT_CAP:
+                capped.append((h, lines[-1]))
             if how == "union" and len(found) >= SHARED_NS_COUNT:
                 # Not the seed's own nameserver: a DNS service shared by many
                 # unrelated domains. Don't pull them in; tell the scorer.
@@ -94,8 +121,24 @@ class HackerTargetSource(Source):
                                  f"infrastructure ({registrable(h)}), its domains not used as candidates")
                 continue
             results.append(found)
-        doms = combine(results, how)
-        ctx.notes.append(f"hackertarget: {len(doms)} domains share NS ({how} of {len(results)} host(s))")
+        if capped:
+            ctx.notes.append(
+                "hackertarget: WARNING: the free tier returns at most "
+                f"{HT_CAP} domains per nameserver, alphabetically; "
+                + ", ".join(f"{h} stopped at {last}" for h, last in capped)
+                + ". Domains later in the alphabet were not seen.")
+        if how == "intersection" and capped:
+            # Each list covers a different stretch of the alphabet, so their
+            # intersection only covers the shortest one. Take every listed
+            # domain instead and keep those whose own NS set matches the seed's
+            # (the scorer's lowest bar), so other tenants of the pool drop out.
+            pool = sorted(combine(results, "union") - {ctx.seed.domain})
+            doms = await same_ns_set(ctx, pool)
+            ctx.notes.append(f"hackertarget: {len(doms)} of {len(pool)} listed domains have the seed's NS set "
+                             f"(lists capped, checked by DNS)")
+        else:
+            doms = combine(results, how)
+            ctx.notes.append(f"hackertarget: {len(doms)} domains share NS ({how} of {len(results)} host(s))")
         return make_candidates(sorted(doms), self.name, ctx.seed.domain, f"shares NS ({how})")
 
 
