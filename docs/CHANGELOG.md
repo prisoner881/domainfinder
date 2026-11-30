@@ -5,6 +5,26 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.7.6 — 2026-11-29
+
+Found by the per-company audit of the validation run (sector 21, on 1.7.5).
+
+### Fixed
+- **A parent with the subsidiary's own name is the seed's organization.**
+  When the organization found was a subsidiary whose GLEIF parent has the
+  same name with only the legal form differing ("Example Company", a
+  subsidiary of "Example"), both fit the seed's label equally, and 1.7.4
+  adopted the parent only when it fit strictly better. The report then
+  warned that the seed belongs to a subsidiary and told the user to run the
+  tool on the parent's domain: the same domain. The parent is now taken as
+  the seed's organization, with its family. A parent with another name
+  still needs a strictly better fit, and otherwise the warning stays.
+- **Three more privacy/proxy registrants are recognized:** "Identity Protect
+  Limited", "CSC Digital Brand Services SAS" and "Digital Privacy
+  Corporation". As registrants they counted as another organization (−40
+  for a redirecting ccTLD), and a CSC-registered domain's registrant was
+  searched in CT as a possible acquisition.
+
 ## 1.7.5 — 2026-11-29
 
 Found by the per-company audit of the validation run (sector 11, on 1.7.4).
