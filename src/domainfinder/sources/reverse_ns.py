@@ -63,7 +63,7 @@ def combine(results: list[set[str]], how: str) -> set[str]:
 
 
 async def same_ns_set(ctx: SourceContext, domains: list[str], min_jaccard: float = 0.5,
-                      concurrency: int = 20) -> set[str]:
+                      concurrency: int = 20, attempts: int = 3, pause: float = 2.0) -> set[str]:
     """The domains whose delegated NS set overlaps the seed's by at least
     `min_jaccard`, and whose zone names the same administrator as the seed's
     (SOA contact under the same domain). A managed-DNS pool can hand one
@@ -77,15 +77,26 @@ async def same_ns_set(ctx: SourceContext, domains: list[str], min_jaccard: float
     seed_admin = rname_domain((ctx.seed.soa_rname or "").lower().rstrip("."))
     sem = asyncio.Semaphore(concurrency)
 
+    async def ask(d: str, rtype: str):
+        # A lookup error (timeout, SERVFAIL) is not an answer: retried, as in
+        # the TLD sweep, so a transient failure does not silently drop a domain.
+        ans = None
+        for attempt in range(attempts):
+            if attempt:
+                await asyncio.sleep(pause)
+            async with sem:
+                ans = await ctx.resolver.query(d, rtype)
+            if ans.status != "error":
+                break
+        return ans
+
     async def check(d: str) -> str | None:
-        async with sem:
-            ans = await ctx.resolver.query(d, "NS")
+        ans = await ask(d, "NS")
         ns = {h.lower().rstrip(".") for h in ans.records}
         if not (ns and seed_ns and len(ns & seed_ns) / len(ns | seed_ns) >= min_jaccard):
             return None
         if seed_admin:
-            async with sem:
-                soa = await ctx.resolver.query(d, "SOA")
+            soa = await ask(d, "SOA")
             parts = (soa.records[0].split() if soa.records else [])
             admin = rname_domain(parts[1].lower().rstrip(".")) if len(parts) > 1 else None
             if admin != seed_admin:

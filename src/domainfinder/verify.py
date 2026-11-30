@@ -905,8 +905,10 @@ class Scorer:
         sr, cr = self.seed.fp.rdap, fp.rdap
         if not (cr.available and cr.registrar and sr.registrar):
             return ""
+        fam = self.data.registrar_family(sr.registrar)
         same = (sr.registrar_iana_id and sr.registrar_iana_id == cr.registrar_iana_id) or (
-            normalize(sr.registrar) == normalize(cr.registrar))
+            normalize(sr.registrar) == normalize(cr.registrar)) or (
+            fam and fam == self.data.registrar_family(cr.registrar))  # one provider's regional entities
         if same:
             return ""
         return (f"likely a site the organization runs for a client: its certificate, but registered by someone else "
