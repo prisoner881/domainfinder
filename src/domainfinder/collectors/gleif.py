@@ -79,8 +79,11 @@ def _entity(rec: dict) -> Entity | None:
     if not isinstance(a, dict):
         return None
     e = a.get("entity") or {}
+    # Former legal names are left out: a name the entity gave up may belong
+    # to someone else now (a company renamed itself and spun off a new
+    # company under its old name).
     others = [o.get("name", "") for o in (e.get("otherNames") or []) + (e.get("transliteratedOtherNames") or [])
-              if isinstance(o, dict) and o.get("name")]
+              if isinstance(o, dict) and o.get("name") and o.get("type") != "PREVIOUS_LEGAL_NAME"]
     return Entity(lei=a.get("lei", ""), legal_name=(e.get("legalName") or {}).get("name", ""), other_names=others,
                   country=((e.get("legalAddress") or {}).get("country") or ""),
                   status=((a.get("registration") or {}).get("status") or ""))
