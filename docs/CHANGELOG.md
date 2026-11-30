@@ -5,6 +5,21 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.8.2 — 2026-11-29
+
+Found by the per-company audit of the validation run (sector 21, on 1.8.1).
+
+### Fixed
+- **"Privacy Customer" registrants are a privacy service.** A brand-protection
+  registrar's privacy service names each customer "<Service> Privacy Customer
+  NNNN" and gives every one of them the service's own PO box and phone
+  number. The name wasn't recognized, so those shared contact details counted
+  as the owner's: any two domains behind the service matched on "same WHOIS
+  registrant phone number" and "street address" (+37), which in a mining
+  company's run lifted two certificate-backed domains to owned and a divested
+  business's domain to review. Such registrants are now a proxy: their name
+  doesn't count, their region is ignored, and their contacts aren't compared.
+
 ## 1.8.1 — 2026-11-29
 
 Found by the per-company audit of the validation run (sector 11, on 1.8.0).
