@@ -5,6 +5,25 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.12 — 2026-11-30
+
+Found by the research-based audit of sector 23 (on 1.9.11).
+
+### Fixed
+- **A registrant named after the brand, with a suffix word in the label.**
+  Normalizing drops words such as "Group" and "Holdings" as legal
+  suffixes, so "EMCOR Group, Inc." no longer spelled the brand label
+  `emcorgroup` and counted as *another* organization (−40) once 1.9.11's
+  WHOIS lookups started supplying it: a contractor's own `.biz` fell from
+  owned to *needs review*. The organization's leading words as written now
+  count too (brands of three or more letters, as before). Across the
+  corpus this changes three domains, all registered to the seed itself.
+- **The seed's registrar data arrives before its organization is named.**
+  The seed's failed registrar lookup, or one that left the organization
+  blank, now gets its retry and WHOIS right after the seed is fingerprinted,
+  before the organization name (and the GLEIF lookup) is derived from it,
+  instead of at the end with the candidates'.
+
 ## 1.9.11 — 2026-11-30
 
 Found by the research-based audit of sectors 23–42 (on 1.9.10).

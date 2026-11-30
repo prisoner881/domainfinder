@@ -184,6 +184,13 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
     # domains they could change (registrars rate limit, some for a day).
     collectors.rdap.defer_registrar = True
     collectors.rdap.whois_fallback = settings.whois
+    # The seed's own registrant organization names the organization (and
+    # drives the GLEIF lookup) before any candidate is judged, so its failed
+    # registrar lookup, or one that left the organization blank, gets the
+    # retry and WHOIS now rather than at the end with the candidates'.
+    if collectors.rdap._retry:
+        await collectors.rdap.retry_failed()
+    await collectors.rdap.whois_topup()
     ns_stats = {"checked": 0, "changed": 0}
     # The seed's NS set as the resolver gave it, before the re-read below:
     # often the registry's delegation, which a candidate's resolver answer

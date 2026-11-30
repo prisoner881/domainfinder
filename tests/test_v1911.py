@@ -162,3 +162,4 @@ def test_subsidiary_name_cert_found_another_way_is_still_control():
     d = fp("brightfieldsupply.com", cert=cert("Brightfield Supply, LLC"))
     r = sub_scorer().score(d, cand("brightfieldsupply.com", "edgar", "crtsh-org"), set())
     assert "cert_org" in kinds(r)
+

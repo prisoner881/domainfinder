@@ -756,6 +756,11 @@ class Scorer:
         # 'Informa D&B SA' → 'informa d b sa': brand 'informadb' is its first
         # words run together. Whole words only, never part of one.
         heads = {"".join(toks[:k]) for k in range(1, min(len(toks), 4) + 1)}
+        # 'EMCOR Group, Inc.' for brand 'emcorgroup': normalizing drops words
+        # such as 'Group' or 'Holdings' as legal suffixes, but the domain's
+        # label may include them. The leading words as written count too.
+        raw = re.sub(r"[^a-z0-9 ]+", " ", org.lower().replace("&", " ")).split()
+        heads |= {"".join(raw[:k]) for k in range(1, min(len(raw), 4) + 1)}
         # 'Monte Fresh Produce (HK) Ltd' for brand 'freshmonte': the leading
         # words, all of them and each once, spell the brand in another order
         # (a regional sibling of 'Monte Fresh Produce N.A., Inc.').
