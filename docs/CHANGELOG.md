@@ -5,6 +5,42 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.10 — 2026-11-30
+
+Found by the research-based audit of sectors 22 and 81 (on 1.9.9).
+
+### Fixed
+- **Role mailboxes with a run-together prefix.** 1.9.9 recognised a role
+  mailbox only when the role word stood alone or after a separator, so a
+  utility's `SoCoDNSAdmin@` registrations counted as a person's mailbox and
+  eleven of its domains dropped from owned to *needs review*. Long,
+  distinctive role words (`dnsadmin`, `hostmaster`, `webmaster`,
+  `postmaster`, `domainadmin`, `trademarks`, …) now count with any prefix.
+  The pattern was also too loose the other way: a role word followed by any
+  letters matched, so personal mailboxes like `brian.webb@`, `tate.brandt@`
+  or `nick@` read as roles. Run-together text after a role word now has to be
+  more role-ish words (`ipadmin`, `domainops`, `networkmanagementsystems`);
+  otherwise it needs a separator or digits (`it-ops`, `dns2`). Separated
+  group addresses with several parts (`domain-contact_ww_grp@`), which
+  1.9.9 missed, now count. Checked against all ~5,000 contact mailboxes in
+  the run's cache: the only mailboxes that stop counting as roles are
+  name-shaped ones and rare one-off compounds (mostly IP-network abuse
+  contacts, which are never registrant evidence).
+- **Nameserver sets read from different sides of a delegation.** A resolver
+  may answer an NS query with the registry's delegation for one domain and
+  with the zone's own NS records for another. When the seed's set was
+  re-read from its own nameservers (and changed), a candidate whose resolver
+  answer was the same delegation as the seed's shared no nameserver with the
+  re-read set and was never re-read itself, so the "same nameserver set"
+  evidence was lost from run to run. The seed's delegation is now read from
+  its registry's nameservers as well, and a candidate is also re-read when
+  its set overlaps that delegation (or the seed's set as the resolver first
+  gave it). This only decides which domains get the authoritative re-read;
+  the comparison itself is unchanged.
+- **Episerver/Optimizely hosting is shared.** Its Stockholm hosting network
+  (`SE-EPISERVER-STOCKHOLM`, "EPiServer Hosting SE") serves many unrelated
+  customers' sites; an address there is no longer "in the seed's netblock".
+
 ## 1.9.9 — 2026-11-30
 
 Found by the research-based audit of sector 61 (on 1.9.3).

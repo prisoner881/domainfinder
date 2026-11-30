@@ -168,7 +168,7 @@ The same collector runs on the seed and on every candidate. It uses only passive
 
 DNS uses the system resolver. If the system resolver does not answer, it switches to DNS-over-HTTPS (dns.google, then Cloudflare).
 
-**Nameserver sets are double-checked when they only partly match the seed's.** A resolver sometimes answers an NS query with the registry's delegation, which for some ccTLDs lists only part of the set, so the same domain could match 10/10 on one run and 6/10 on the next. When a domain (or the seed itself) shares some but not all nameservers with the seed, the tool asks one of the domain's own nameservers directly and uses its authoritative answer. This never loosens the comparison; it only makes sure the full set is compared. If direct DNS queries (port 53) are blocked or intercepted on your network, the check gives up after five failures and the resolver's answer is used as before. A `-v` note says how many sets were re-read and how many changed.
+**Nameserver sets are double-checked when they only partly match the seed's.** A resolver sometimes answers an NS query with the registry's delegation, which for some ccTLDs lists only part of the set, so the same domain could match 10/10 on one run and 6/10 on the next. When a domain (or the seed itself) shares some but not all nameservers with the seed, or shares any with the seed's registry delegation (asked of the registry's own nameservers, since a zone may publish a different set from its delegation and a resolver returns either), the tool asks one of the domain's own nameservers directly and uses its authoritative answer. This never loosens the comparison; it only makes sure the full set is compared. If direct DNS queries (port 53) are blocked or intercepted on your network, the check gives up after five failures and the resolver's answer is used as before. A `-v` note says how many sets were re-read and how many changed.
 
 ### crt.sh: database first, web API second
 
@@ -221,7 +221,7 @@ Each rule adds an evidence item with points (the weights are in `verify.py → W
 | Same customer-specific DMARC reporting address at a vendor as the seed | medium | 25 |
 | DMARC reports addressed to the seed without specific authorization (anyone can write the address) | weak | 10 |
 | RDAP registrant org matches | strong | 60 |
-| A WHOIS/RDAP contact email (registrant, admin, technical, billing) at the seed's or a verified domain, from a role mailbox (`dnsadmin@`, `hostmaster@`, `domains@`, `trademarks@`, `it@`, …) | strong | 50 |
+| A WHOIS/RDAP contact email (registrant, admin, technical, billing) at the seed's or a verified domain, from a role mailbox (`dnsadmin@`, `hostmaster@`, `domains@`, `trademarks@`, `it@`, …; long role words also with a prefix, e.g. `acmednsadmin@`) | strong | 50 |
 | The same, from a person's own mailbox (staff and students register domains of their own with their work or school address); not control evidence | medium | 25 |
 | Same contact email (off the seed's domain), phone or street address as the seed's registrant/admin contacts | medium | 25 each |
 | CT: a current certificate with `O=` the seed's org | strong | 45 |

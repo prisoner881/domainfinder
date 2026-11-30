@@ -14,7 +14,7 @@ from .collectors.gleif import prefer_named_parent, seed_family
 from .collectors.rdap import RdapClient
 from .config import Settings
 from .dns import Resolver
-from .domains import label, registrable
+from .domains import label, registrable, suffix
 from .collectors.web import chain_domains, own_page
 from .fingerprint import Collectors, fingerprint
 from .http import Http
@@ -185,6 +185,18 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
     collectors.rdap.defer_registrar = True
     collectors.rdap.whois_fallback = settings.whois
     ns_stats = {"checked": 0, "changed": 0}
+    # The seed's NS set as the resolver gave it, before the re-read below:
+    # often the registry's delegation, which a candidate's resolver answer
+    # may match while the seed's own zone publishes a different set.
+    seed_delegation = list(seed_fp.ns)
+    deleg = getattr(collectors.resolver, "delegation_ns", None)
+    if seed_fp.ns and deleg is not None:
+        try:  # the registry's side too, whichever side the resolver gave
+            ans = await deleg(seed, suffix(seed))
+            if ans.status == "ok":
+                seed_delegation = sorted(set(seed_delegation) | set(ans.records))
+        except Exception as e:
+            log.debug("delegation NS for %s failed: %s", seed, e)
     if seed_fp.ns:  # the seed's own set is what every candidate is compared with
         await refresh_ns(seed_fp, collectors.resolver, ns_stats)
     tls_note = ""
@@ -342,7 +354,7 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
                 # TLS): the comparisons that use it are DNS, mail and network.
                 light = c.domain in attested_set and len(attested_set) > ATTESTED_FULL_LIMIT
                 fp = await fingerprint(c.domain, collectors, web=not light)
-                if ns_partial(fp.ns, seed_fp.ns):
+                if ns_partial(fp.ns, seed_fp.ns, seed_delegation):
                     await refresh_ns(fp, collectors.resolver, ns_stats)
             except Exception as e:
                 log.exception("fingerprint %s failed", c.domain)
@@ -490,11 +502,17 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
     )
 
 
-def ns_partial(ns: list[str], seed_ns: list[str]) -> bool:
+def ns_partial(ns: list[str], seed_ns: list[str], seed_delegation: list[str] = ()) -> bool:
     """Shares some but not all nameservers with the seed: possibly a partial
-    answer (a registry's delegation) rather than the domain's real set."""
+    answer (a registry's delegation) rather than the domain's real set. A set
+    that overlaps the seed's own delegation (as the resolver first gave it,
+    before the seed's zone was re-read) is checked too: the resolver may hand
+    back the delegation for the candidate and the zone's own set for the seed."""
     a, b = set(ns), set(seed_ns)
-    return bool(a & b) and a != b
+    if bool(a & b) and a != b:
+        return True
+    d = set(seed_delegation)
+    return bool(a & d) and a != b
 
 
 async def refresh_ns(fp: Fingerprint, resolver, stats: dict[str, int] | None = None) -> None:

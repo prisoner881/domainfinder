@@ -211,6 +211,57 @@ class Resolver:
         self._auth_failures += 1
         return DnsAnswer("error", error=last)
 
+    async def delegation_ns(self, domain: str, parent: str, max_servers: int = 3) -> DnsAnswer:
+        """The NS set the parent zone (`parent`, usually the registry's zone)
+        delegates `domain` to, read from the referral's authority section.
+
+        A domain's own zone may publish a different NS set from its
+        delegation, and a recursive resolver returns either one depending on
+        what it has cached. Knowing both sides lets a candidate that was
+        answered with the other side still be compared. Any failure returns
+        "error" and the caller keeps what it had."""
+        import dns.asyncquery
+        import dns.exception
+        import dns.flags
+        import dns.message
+        import dns.name
+        import dns.rcode
+        import dns.rdatatype
+
+        key = f"dns-deleg {domain.lower()} NS"
+        cached = self._cached(key)
+        if cached is not None:
+            return cached
+        if self._auth_failures >= self.auth_max_failures:
+            return DnsAnswer("error", error="direct DNS queries are not getting answers on this network")
+        servers = await self.query(parent, "NS")
+        want = dns.name.from_text(domain)
+        last = "no parent nameserver answered"
+        for host in servers.records[:max_servers]:
+            addrs = await self.query(host, "A")
+            for ip in [r for r in addrs.records if r.count(".") == 3][:1]:
+                try:
+                    q = dns.message.make_query(domain, "NS")
+                    q.flags &= ~dns.flags.RD
+                    resp, _tcp = await dns.asyncquery.udp_with_fallback(q, ip, timeout=self.timeout)
+                except (dns.exception.DNSException, OSError, ValueError) as e:
+                    last = f"{host}: {type(e).__name__}"
+                    continue
+                if resp.rcode() != dns.rcode.NOERROR:
+                    last = f"{host}: {dns.rcode.to_text(resp.rcode())}"
+                    continue
+                sets = [rr for rr in resp.authority + resp.answer
+                        if rr.rdtype == dns.rdatatype.NS and rr.name == want]
+                recs = sorted({_norm("NS", r.to_text()) for rr in sets for r in rr})
+                if recs:
+                    self._auth_failures = 0
+                    ans = DnsAnswer("ok", recs, ttl=_cap(min(rr.ttl for rr in sets)))
+                    self._store(key, ans)
+                    return ans
+                last = f"{host}: no referral for {domain}"
+        self._auth_failures += 1
+        return DnsAnswer("error", error=last)
+
     async def _pick_mode(self) -> str:
         if self._effective:
             return self._effective

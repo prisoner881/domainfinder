@@ -88,12 +88,32 @@ CONTROL_KINDS = INFRA_KINDS | {"cert_org", "ct_org_current", "rdap_org", "whois_
 # Mailboxes that belong to a function, not a person: a registration with one
 # at the seed's domain is the organization's own. Anything else at the seed's
 # domain may be an employee's or student's personal registration.
-ROLE_MAILBOX = re.compile(
-    r"^(?:[a-z0-9]*[._-])?(?:dns|dnsadmin|hostmaster|hostmasters|domain|domains|domainadmin|domainnames|"
-    r"domain-?admin|admin|administrator|webmaster|webadmin|web|it|itops|noc|netops|network|netadmin|sysadmin|"
+#
+# A role word may be followed by more role-ish words run together ("ipadmin",
+# "domainops", "networksupportteam"), by a separator and anything ("it-ops",
+# "corp.domains") or by digits ("dns2"), but not by arbitrary letters: those
+# read as names ("ipatel", "itzel", "brian.webb", "tate.brandt"). Only long,
+# distinctive role words may have a run-together prefix ("SoCoDNSAdmin",
+# "acmehostmaster").
+_ROLE_WORDS = (
+    r"dns|dnsadmin|hostmaster|hostmasters|domain|domains|domainadmin|domainnames|"
+    r"domain-?admin|admins?|administrator|webmaster|webadmin|web|it|itops|noc|netops|network|netadmin|sysadmin|"
     r"legal|trademarks?|brand|brands|brandprotection|ip|intellectualproperty|registrar|registrations?|"
     r"postmaster|abuse|security|infosec|info|contact|marketing|digital|internet|online|ecommerce|nic|"
-    r"tech|technical|support|helpdesk|corp|corporate|registrant)(?:[._-]?[a-z0-9]*)?$", re.I)
+    r"tech|technical|support|helpdesk|corp|corporate|registrant")
+_ROLE_DISTINCT = (
+    r"dnsadmins?|dnsmaster|hostmasters?|domainadmins?|domainsadmin|domainnames|webmaster|postmaster|"
+    r"netadmin|sysadmin|brandprotection|trademarks")
+_ROLE_MORE = (
+    _ROLE_WORDS + r"|administration|ops|eng|engineering|team|teams|services?|mgmt|management|manage|manager|master|reg|"
+    r"registration|alloc|addr|addressing|dept|adm|orders|desk|group|center|centre|specialist|relations|"
+    r"notices|privacy|poc|complaints|reports?|role|contacts|infrastructure|operations|name|names|systems|billing|"
+    r"development|maintenance|procurement|compliance|affairs|administration|us|sec|ext|v4|v6|dominios|"
+    r"ing|s|e|es|er|ers")
+_ROLE_TAIL = r"(?:[._-][a-z0-9._-]*|[0-9]+)?"
+ROLE_MAILBOX = re.compile(
+    rf"^(?:(?:[a-z0-9]*[._-])?(?:{_ROLE_WORDS})|[a-z0-9]*(?:{_ROLE_DISTINCT}))(?:{_ROLE_MORE})*{_ROLE_TAIL}$",
+    re.I)
 
 # Evidence channels. Items in one channel come from one underlying fact (one
 # mail setup yields the tenant, the SPF include and the DMARC address; one
