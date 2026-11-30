@@ -5,6 +5,23 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.0 — 2026-11-29
+
+### Added
+- **Reverse-IP candidates** (`hackertarget-ip` source). The research-based
+  audit found real domains served from the seed's own web servers that no
+  source surfaced: a timber company's town and real-estate sites, an
+  aggregates producer's acquired brands that moved to another DNS provider
+  but still redirect from its servers. HackerTarget's free reverse-IP lookup
+  is now asked about up to two of the seed's own web addresses. Addresses on
+  a CDN or web-protection network are skipped, and an address serving 50 or
+  more domains is shared hosting and not used. Candidates found this way are
+  scored like any other, so sharing an address never makes a domain owned by
+  itself. Uses HackerTarget's quota and `--no-hackertarget`.
+  The seed's own site is often behind a CDN while its owned sites share the
+  company's own web server, so the second pass also asks about the (at most
+  two) non-CDN addresses shared by at least two owned domains.
+
 ## 1.8.3 — 2026-11-29
 
 Found by the research-based audit of the validation run (sector 21, on 1.8.2).

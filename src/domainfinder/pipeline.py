@@ -410,6 +410,28 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
             used.append("acq-ct")
     elif not settings.acquisitions:
         disabled["acq-ct"] = "turned off (DOMAINFINDER_ACQUISITIONS=0)"
+    if settings.hackertarget and pseudo_on("hackertarget-ip"):
+        # The seed itself is often behind a CDN while its owned sites share
+        # its own web server: ask about the addresses owned domains share most.
+        from .sources.reverse_ns import REVERSE_IP_MAX_ADDRESSES, own_addresses, reverse_ip
+
+        fps = {fp.domain: fp for fp, _ in items}
+        counts = Counter(ip for r in hop_from if r.classification is Classification.OWNED and r.domain in fps
+                         for ip in own_addresses(fps[r.domain], limit=8) if ip not in ctx.reverse_ip_done)
+        ips = [ip for ip, n in counts.most_common(REVERSE_IP_MAX_ADDRESSES) if n >= 2]
+        if ips:
+            ctx.reverse_ip_done.update(ips)
+            found = await reverse_ip(collectors.http, ips, ctx.notes)
+            fresh = {d: ip for d, ip in found.items() if d not in known and d != seed}
+            for d, ip in fresh.items():
+                c = Candidate(domain=d, sources={"hackertarget-ip": f"hosted on {ip}, an address of owned domains"})
+                if d in second:
+                    second[d].add_source("hackertarget-ip", c.sources["hackertarget-ip"])
+                else:
+                    second[d] = c
+            ctx.notes.append(f"hackertarget-ip: {len(fresh)} new domains on owned domains' address(es) {', '.join(ips)}")
+            if "hackertarget-ip" not in used:
+                used.append("hackertarget-ip")
     use_csp = settings.csp_discovery and pseudo_on("csp")
     if not settings.csp_discovery:
         disabled["csp"] = "turned off (--no-csp)"

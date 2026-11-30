@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
+import re
 
 from ..data import load as load_data
 from ..domains import registrable
@@ -140,6 +142,84 @@ class HackerTargetSource(Source):
             doms = combine(results, how)
             ctx.notes.append(f"hackertarget: {len(doms)} domains share NS ({how} of {len(results)} host(s))")
         return make_candidates(sorted(doms), self.name, ctx.seed.domain, f"shares NS ({how})")
+
+
+# Content-delivery and web-protection networks: an address there fronts many
+# unrelated customers, so a reverse-IP lookup says nothing (and costs quota).
+CDN_NETBLOCK = re.compile(r"cloudflare|akamai|fastly|sucuri|incapsula|imperva|amazon-cf|cloudfront|edgecast|"
+                          r"stackpath|limelight|edgio|azurefd|google.*cdn", re.I)
+# A reverse-IP answer this long means shared hosting, not the seed's own server.
+SHARED_IP_COUNT = 50
+REVERSE_IP_MAX_ADDRESSES = 2
+
+
+def own_addresses(fp, limit: int = REVERSE_IP_MAX_ADDRESSES) -> list[str]:
+    """A domain's IPv4 addresses worth a reverse-IP lookup: not on a CDN."""
+    out = []
+    for ip in fp.a:
+        try:
+            addr = ipaddress.ip_address(ip)
+        except ValueError:
+            continue
+        nb = next((n for n in fp.netblocks if n.cidr and _contains(n.cidr, addr)), None)
+        if nb and CDN_NETBLOCK.search(f"{nb.name} {nb.org}"):
+            continue
+        out.append(ip)
+    return out[:limit]
+
+
+async def reverse_ip(http, ips: list[str], notes: list[str], label: str = "hackertarget-ip") -> dict[str, str]:
+    """Registrable domains HackerTarget lists on each address ({domain: ip}),
+    leaving out addresses that serve SHARED_IP_COUNT or more domains."""
+    out: dict[str, str] = {}
+    for ip in ips:
+        r = await http.get("https://api.hackertarget.com/reverseiplookup/", params={"q": ip}, ttl=TTL,
+                           retries=1, valid=lambda resp: not hackertarget_error(resp.text))
+        body = r.text.strip()
+        if body.lower().startswith("no dns a records"):
+            continue
+        if not r.ok or hackertarget_error(body):
+            notes.append(f"{label}: {ip}: {body[:80] or r.status}")
+            break
+        found = {d for d in (registrable(x.strip()) for x in body.splitlines()) if d}
+        if len(found) >= SHARED_IP_COUNT:
+            notes.append(f"{label}: {ip} hosts {len(found)}+ domains: shared hosting, not used")
+            continue
+        for d in found:
+            out.setdefault(d, ip)
+    return out
+
+
+def _contains(cidrs: str, addr) -> bool:
+    for c in cidrs.replace(",", " ").split():
+        try:
+            if addr in ipaddress.ip_network(c, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+class HackerTargetReverseIpSource(Source):
+    name = "hackertarget-ip"
+    description = "HackerTarget free reverse-IP on the seed's own (non-CDN) web addresses; shares the small quota"
+
+    def enabled(self) -> bool:
+        return self.settings.hackertarget
+
+    def disabled_reason(self) -> str:
+        return "turned off (DOMAINFINDER_HACKERTARGET=0 or --no-hackertarget)"
+
+    async def candidates(self, ctx: SourceContext) -> list[Candidate]:
+        ips = own_addresses(ctx.seed)
+        if not ips:
+            ctx.notes.append("hackertarget-ip: the seed's web addresses are on a CDN or unknown; reverse IP skipped")
+            return []
+        ctx.reverse_ip_done.update(ips)
+        doms = set(await reverse_ip(ctx.http, ips, ctx.notes))
+        doms.discard(ctx.seed.domain)
+        ctx.notes.append(f"hackertarget-ip: {len(doms)} other domains on the seed's address(es) {', '.join(ips)}")
+        return make_candidates(sorted(doms), self.name, ctx.seed.domain, "hosted on the seed's IP address")
 
 
 class ViewDnsSource(Source):
