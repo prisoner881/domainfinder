@@ -5,6 +5,36 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.4 — 2026-11-30
+
+Found by the triage and research-based audit of sectors 22–62 (on 1.9.3).
+
+### Fixed
+- **Pooled nameserver sets no longer flood review.** Since 1.8.3, capped
+  reverse-NS lists are merged and each domain's NS set is compared with the
+  seed's. Some managed-DNS pools hand one set to many unrelated customers: a
+  construction company's run put 363 unrelated domains (numbered `.top`
+  sites and the like) in *needs review*, and an engineering firm's 100 (a
+  broadcaster's channel sites). A merged domain is now kept only when its
+  zone also names the seed's administrator (SOA contact under the same
+  domain); the seed's own domains do, other tenants of the pool don't.
+- **GLEIF parent, current legal names first.** GLEIF lists a subsidiary's
+  former names, and one can be the parent's own: a utility's operating
+  company was formerly named like the holding company, tied with it, and
+  kept the "belongs to a subsidiary" warning on the parent's domain. A parent
+  whose current legal name fits the domain better than the subsidiary's is
+  now adopted.
+- **Two-letter labels fit exact initials** in that check ("Union Pacific"
+  for up, "Waste Management" for wm); names fitted nothing below three
+  letters, so a railroad's and a waste company's operating subsidiaries kept
+  the warning.
+- **"Public limited company" is a legal form**, like plc: an Irish plc
+  parent didn't match its "LLP" subsidiary as the same name.
+- **"© Copyright 2026 Name"** yields the name; the word "Copyright" became
+  part of an investment firm's organization name.
+- **The `.ai` registry's expiry auction counts as for sale** (`whois.ai`):
+  a lapsed `.ai` domain still showing its old registrant was owned.
+
 ## 1.9.3 — 2026-11-29
 
 Found by the per-company audit of the validation run (sector 22, on 1.9.2).

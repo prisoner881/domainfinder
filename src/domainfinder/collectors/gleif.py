@@ -187,8 +187,18 @@ async def prefer_named_parent(http: Http, fam: Family, brand: str) -> tuple[Fami
     subsidiary "Example Fresh Produce N.A., Inc." of "Fresh Example Produce
     Inc."), the parent is the seed's organization: return the parent's family
     and a note. Otherwise the family as found."""
+    label = re.sub(r"[^a-z0-9]", "", (brand or "").lower())
+
+    def name_fit(n: str) -> int:
+        if len(label) == 2:
+            # Two-letter labels fit only as exact initials ('Union Pacific'
+            # for up): brand_fit ignores labels this short.
+            toks = normalize(n).split()
+            return 2 if len(toks) == 2 and "".join(t[0] for t in toks) == label else 0
+        return brand_fit(n, brand)
+
     def fit(e: Entity) -> int:
-        return max((brand_fit(n, brand) for n in (e.legal_name, *e.other_names)), default=0)
+        return max((name_fit(n) for n in (e.legal_name, *e.other_names)), default=0)
 
     def same_name(a: Entity, b: Entity) -> bool:
         # 'CONOCOPHILLIPS COMPANY' and its parent 'CONOCOPHILLIPS': one name,
@@ -198,8 +208,13 @@ async def prefer_named_parent(http: Http, fam: Family, brand: str) -> tuple[Fami
 
     own = fit(fam.entity)
     for parent in (fam.direct_parent, fam.ultimate_parent):
-        if parent and parent.lei != fam.entity.lei and (
-                fit(parent) > own or (own > 0 and fit(parent) == own and same_name(parent, fam.entity))):
+        if not parent or parent.lei == fam.entity.lei:
+            continue
+        # Current legal names first: GLEIF keeps a subsidiary's former names,
+        # and one may be the parent's own ('Duke Energy Corporation' was the
+        # former name of the operating company now under that parent).
+        legal_better = name_fit(parent.legal_name) > name_fit(fam.entity.legal_name)
+        if legal_better or fit(parent) > own or (own > 0 and fit(parent) == own and same_name(parent, fam.entity)):
             up = await family(http, parent)
             return up, (f"{fam.entity.legal_name} is a subsidiary of {parent.legal_name}, and the seed's domain is "
                         f"named after {parent.legal_name}, so it is taken as the seed's organization")

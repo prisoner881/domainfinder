@@ -65,19 +65,32 @@ def combine(results: list[set[str]], how: str) -> set[str]:
 async def same_ns_set(ctx: SourceContext, domains: list[str], min_jaccard: float = 0.5,
                       concurrency: int = 20) -> set[str]:
     """The domains whose delegated NS set overlaps the seed's by at least
-    `min_jaccard` (one NS query each, cached)."""
+    `min_jaccard`, and whose zone names the same administrator as the seed's
+    (SOA contact under the same domain). A managed-DNS pool can hand one
+    nameserver set to many unrelated customers; their zones name their own
+    administrators. One NS and one SOA query each, cached."""
     import asyncio
 
+    from ..collectors.dnsinfo import rname_domain
+
     seed_ns = {h.lower().rstrip(".") for h in ctx.seed.ns}
+    seed_admin = rname_domain((ctx.seed.soa_rname or "").lower().rstrip("."))
     sem = asyncio.Semaphore(concurrency)
 
     async def check(d: str) -> str | None:
         async with sem:
             ans = await ctx.resolver.query(d, "NS")
         ns = {h.lower().rstrip(".") for h in ans.records}
-        if ns and seed_ns and len(ns & seed_ns) / len(ns | seed_ns) >= min_jaccard:
-            return d
-        return None
+        if not (ns and seed_ns and len(ns & seed_ns) / len(ns | seed_ns) >= min_jaccard):
+            return None
+        if seed_admin:
+            async with sem:
+                soa = await ctx.resolver.query(d, "SOA")
+            parts = (soa.records[0].split() if soa.records else [])
+            admin = rname_domain(parts[1].lower().rstrip(".")) if len(parts) > 1 else None
+            if admin != seed_admin:
+                return None
+        return d
 
     return {d for d in await asyncio.gather(*(check(d) for d in domains)) if d}
 
@@ -137,7 +150,7 @@ class HackerTargetSource(Source):
             pool = sorted(combine(results, "union") - {ctx.seed.domain})
             doms = await same_ns_set(ctx, pool)
             ctx.notes.append(f"hackertarget: {len(doms)} of {len(pool)} listed domains have the seed's NS set "
-                             f"(lists capped, checked by DNS)")
+                             f"and zone administrator (lists capped, checked by DNS)")
         else:
             doms = combine(results, how)
             ctx.notes.append(f"hackertarget: {len(doms)} domains share NS ({how} of {len(results)} host(s))")

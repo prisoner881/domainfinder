@@ -27,6 +27,9 @@ class NsResolver:
 
     async def query(self, name, rtype):
         ns = self.ns_of.get(name)
+        if rtype == "SOA":  # since 1.9.4 merged domains must name the seed's administrator
+            return DnsAnswer("ok", ["a1-1.akam.net. hostmaster.zdp.com. 1 3600 600 604800 300"]) if ns \
+                else DnsAnswer("nxdomain")
         return DnsAnswer("ok", list(ns)) if ns else DnsAnswer("nxdomain")
 
 
