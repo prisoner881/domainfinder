@@ -101,6 +101,36 @@ def derive_org_names(seed_fp: Fingerprint, ct_orgs: list[str], user_orgs: list[s
     return names
 
 
+COPYRIGHT_LEGAL_FORMS = {
+    "inc", "incorporated", "llc", "llp", "lp", "ltd", "limited", "corp", "corporation", "co", "company",
+    "gmbh", "ag", "kg", "sa", "sas", "sarl", "srl", "spa", "bv", "nv", "plc", "pty", "pte", "oy", "oyj",
+    "ab", "asa", "aps", "kk", "ltda", "lda", "bhd", "tbk",
+}
+
+
+def copyright_holder(seed_fp: Fingerprint, brand: str) -> str:
+    """The organization named in the seed homepage's copyright notice, for a
+    seed whose certificates and registration name none: the footer's holder,
+    when it fits the seed's label ("Zyntara Data Processing, Inc." for zdp)
+    or carries a legal form ("..., Inc.", "... GmbH"). Only the seed's own
+    page counts (not a redirect target's), and never a hosting provider or
+    brand-protection registrar."""
+    from .data import load as load_data
+    from .orgnames import org_fits_brand
+
+    if not own_page(seed_fp.web, seed_fp.domain):
+        return ""
+    data = load_data()
+    for name in seed_fp.web.copyright_orgs:
+        if not is_meaningful(name) or data.is_shared_hosting_org(name) or data.is_brand_registrar(name) \
+                or data.is_privacy_proxy(name):
+            continue
+        last = name.lower().replace(".", " ").replace(",", " ").split()[-1:]
+        if org_fits_brand(name, brand) or (last and last[0] in COPYRIGHT_LEGAL_FORMS):
+            return name
+    return ""
+
+
 async def run(
     seed: str,
     settings: Settings,
@@ -173,6 +203,13 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
         tick("looking up the seed's organization in CT logs")
         ct_orgs = await seed_org_from_ct(collectors.http, seed, settings.crtsh_timeout)
     org_names = derive_org_names(seed_fp, ct_orgs, user_orgs, brand)
+    copyright_note = ""
+    if not org_names:
+        held = copyright_holder(seed_fp, brand)
+        if held:
+            org_names.append(held)
+            copyright_note = (f"organization: {held!r} from the homepage copyright notice "
+                              "(no certificate or registration names one)")
     seed_fp.org_names = org_names
     fam, gleif_note = None, ""
     if settings.gleif and org_names:
@@ -212,6 +249,8 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
                         org_names=org_names, brand_labels=brand_labels)
     if tls_note:
         ctx.notes.append(tls_note)
+    if copyright_note:
+        ctx.notes.append(copyright_note)
     if gleif_note:
         ctx.notes.append(gleif_note)
     root = check_root(supplied, seed_fp)

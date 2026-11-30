@@ -63,6 +63,7 @@ WEIGHTS = {
     "subsidiary": 10,
     "seed_link": 5,
     "seed_link_brand": 35,
+    "copyright_org": 40,
     "csp_trust": 50,
     "csp_trust_brand": 35,
     "csp_trust_one": 10,
@@ -102,7 +103,7 @@ CHANNELS = {
     "certificate": ("cert_link", "ct_cocert", "cert_org", "ct_org_current", "ct_org_historic",
                     "ct_org_acquired", "ct_org_acquired_historic"),
     "website": ("redirect", "csp_trust", "csp_trust_brand", "csp_trust_one", "analytics",
-                "seed_link", "seed_link_brand"),
+                "seed_link", "seed_link_brand", "copyright_org"),
     "registration": ("rdap_org", "whois_org", "whois_email", "whois_email_same", "whois_phone", "whois_street",
                      "registrar_region", "registrar_brand", "held_brand", "held", "held_brand_registrar", "brand_org",
                      "registrar_dns"),
@@ -521,6 +522,11 @@ class Scorer:
                 add("seed_link_brand", M, cand.sources["seed-links"] + " and carries the brand")
             else:
                 add("seed_link", W, cand.sources["seed-links"])
+        holder = self._copyright_holder(fp)
+        if holder:
+            # Anyone can type a name into a footer (a reseller, a fan site), so
+            # this asks for a human look; it is not control evidence.
+            add("copyright_org", M, f"its copyright notice names {holder}")
         for h in cand.hints:
             ev.append(replace(h))  # a copy: scoring adjusts points, and hints are reused every round
             if h.kind == "whois_org":  # an exact current registrant match is a registration match
@@ -657,6 +663,16 @@ class Scorer:
         # (a regional sibling of 'Monte Fresh Produce N.A., Inc.').
         heads |= {"".join(p) for k in range(2, min(len(toks), 4) + 1) for p in permutations(toks[:k])}
         return bool(toks) and any(len(b) >= 3 and b in heads for b in self.seed.brand_labels)
+
+    def _copyright_holder(self, fp: Fingerprint) -> str:
+        """The seed's organization, as named in the candidate's own page's
+        copyright notice (not a redirect target's page)."""
+        if not own_page(fp.web, fp.domain):
+            return ""
+        for name in fp.web.copyright_orgs:
+            if is_meaningful(name) and any_match(name, self.seed.org_names):
+                return name
+        return ""
 
     def _org_name_label(self, domain: str) -> str:
         """The domain is exactly the seed organization's name run together

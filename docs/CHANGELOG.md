@@ -5,6 +5,26 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.8.0 — 2026-11-29
+
+### Added
+- **The seed's organization from its homepage copyright notice.** Many
+  companies use DV certificates and register behind a privacy proxy, so no
+  certificate or registration names them, and the run went without an
+  organization: no crt.sh organization search, no GLEIF, no registrant
+  matching. Found by the validation run on a food producer with exactly that
+  setup (5 candidates, nothing owned). When nothing else names one, the
+  holder in the seed's own homepage footer ("© 2026, Zyntara Data
+  Processing, Inc. All rights reserved.") is used, if it fits the seed's
+  label or carries a legal form. Only visible text counts: scripts, styles
+  (font licenses) and comments are skipped, and agency credits ("Website by
+  …") are ignored. The report notes where the name came from.
+- **Copyright evidence on candidates** (`copyright_org`, medium, 40, website
+  channel): a candidate whose own homepage's copyright notice names the
+  seed's organization. Enough for *needs review* on its own; it is not
+  control evidence (anyone can type a name into a footer), so it never makes
+  a domain owned by itself. A redirect target's footer doesn't count.
+
 ## 1.7.6 — 2026-11-29
 
 Found by the per-company audit of the validation run (sector 21, on 1.7.5).
