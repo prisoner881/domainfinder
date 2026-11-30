@@ -37,6 +37,47 @@ def extract_canonical(html: str, base_url: str) -> str:
     return og
 
 
+NON_TEXT = re.compile(r"<(script|style|noscript|template|svg)\b.*?</\1\s*>|<!--.*?-->", re.I | re.S)
+ANY_TAG = re.compile(r"<[^>]+>")
+COPYRIGHT = re.compile(
+    r"(?:©|\(c\)|\bcopyright\b)\s*(?:©|\(c\))?\s*"
+    r"(?:(?:19|20)\d\d\s*(?:[-–—/]\s*(?:(?:19|20)\d\d|present)\s*)?[,.:]?\s*)*"
+    r"(?:by\s+)?(?P<name>[^|•·\n]{2,120})", re.I)
+# Where a copyright notice's holder ends: the reservation clause, a separator,
+# the next footer link.
+NAME_END = re.compile(
+    r"\s(?:all\s+rights|tous\s+droits|todos\s+los\s+derechos|alle\s+rechte|privacy|terms|cookie|legal|sitemap"
+    r"|site\s+map|contact|-\s|–\s|—\s)", re.I)
+# Credits for whoever built the site, not the site's owner.
+AGENCY_CREDIT = re.compile(r"\b(?:website|site|web\s+design|design(?:ed)?|developed|powered|built|made|"
+                           r"hosted|created|crafted)\s+(?:and\s+\w+\s+)?by\b", re.I)
+
+
+def extract_copyright(html: str) -> list[str]:
+    """Holders named in the page's visible copyright notices ("© 2026, Zyntara
+    Data Processing, Inc. All rights reserved." → "Zyntara Data Processing,
+    Inc."), last notice first (the footer). Scripts, styles and comments are
+    skipped (font licenses in CSS name the font foundry), and so are agency
+    credits ("Website by …")."""
+    text = ANY_TAG.sub(" \n ", NON_TEXT.sub(" ", html[-400_000:]))
+    text = htmllib.unescape(text).replace("\xa0", " ")
+    out: list[str] = []
+    for m in COPYRIGHT.finditer(text):
+        before = text[max(0, m.start() - 60):m.start()]
+        name = " ".join(m.group("name").split())
+        cut = NAME_END.search(" " + name)
+        if cut:
+            name = name[:max(0, cut.start() - 1)]
+        name = name.strip(" ,;:.-–—").strip()
+        if not name or AGENCY_CREDIT.search(before.split("\n")[-1] + " " + name):
+            continue
+        if not re.search(r"[A-Za-z]{2}", name) or len(name.split()) > 8:
+            continue
+        if name not in out:
+            out.append(name)
+    return list(reversed(out))[:3]
+
+
 def extract_analytics(html: str) -> list[str]:
     out = []
     for kind, pat in ANALYTICS_PATTERNS:
@@ -103,6 +144,7 @@ async def _collect_web(domain: str, http: Http, apex_resolves: bool) -> WebInfo:
         info.canonical_url = extract_canonical(text, info.final_url)
         info.linked_domains = extract_links(text, info.final_url)
         info.csp_domains = extract_csp_domains(resp.headers.get("content-security-policy", ""))
+        info.copyright_orgs = extract_copyright(text)
         marker = load_data().has_parking_marker(text[:200_000])
         if marker:
             info.parking_marker = marker

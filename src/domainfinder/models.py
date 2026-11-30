@@ -98,6 +98,7 @@ class WebInfo:
     linked_domains: list[str] = field(default_factory=list)
     csp_domains: list[str] = field(default_factory=list)
     canonical_url: str = ""  # <link rel="canonical"> or og:url on the final page
+    copyright_orgs: list[str] = field(default_factory=list)  # holders in visible "© …" notices, footer first
     parking_marker: str = ""
     error: str = ""
 

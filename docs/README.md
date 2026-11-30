@@ -164,7 +164,7 @@ The same collector runs on the seed and on every candidate. It uses only passive
 * **IP → netblock** via RDAP (ARIN, RIPE, APNIC, LACNIC, AFRINIC): netblock name, handle, range and owner.
 * **Homepage**: one fetch, following redirects hop by hop to record the chain. It reads analytics and tag IDs (GA4, UA, GTM, Adobe Launch, Facebook pixel, Hotjar, OneTrust), outbound links and the CSP header.
 * **TLS certificate**: Subject `O=` and the SANs.
-* **Organization name**: taken from `--org`, the live certificate's `O=`, the `O=` of the seed's recent OV/EV certificates in CT logs (downloaded from crt.sh; a certificate for the seed's own site, the seed itself or `www.`, always counts; one for another subdomain only when its organization fits the seed's name, because other subdomains are often run by service providers under their own name), a registrant org that isn't a privacy proxy, or a netblock owner whose name fits the brand (for example, the initials of "Example Data Processing" spell `edp`).
+* **Organization name**: taken from `--org`, the live certificate's `O=`, the `O=` of the seed's recent OV/EV certificates in CT logs (downloaded from crt.sh; a certificate for the seed's own site, the seed itself or `www.`, always counts; one for another subdomain only when its organization fits the seed's name, because other subdomains are often run by service providers under their own name), a registrant org that isn't a privacy proxy, or a netblock owner whose name fits the brand (for example, the initials of "Example Data Processing" spell `edp`). When none of these names one (DV certificates and a privacy-proxied registration are common), the holder in the seed homepage's copyright notice is used ("© 2026, Example Data Processing, Inc. All rights reserved."): only from the seed's own page (not a redirect target's), only from visible text (scripts, styles and comments are skipped, so a font license in CSS doesn't count), never from an agency credit ("Website by …"), and only when the name fits the seed's label or carries a legal form (Inc., LLC, GmbH, plc, …). A note in the report says so.
 
 DNS uses the system resolver. If the system resolver does not answer, it switches to DNS-over-HTTPS (dns.google, then Cloudflare).
 
@@ -237,6 +237,7 @@ Each rule adds an evidence item with points (the weights are in `verify.py → W
 | In use on the managed DNS of the seed's own brand-protection registrar (client-only service) | medium | 25 |
 | Registrant or certificate org starting with the brand ("Example, Inc.", "Example France"), or whose first words spell it in another order ("Monte Fresh Produce (HK) Ltd" for `freshmonte`): neither a match nor a conflict | weak | 10 |
 | Linked from the seed's homepage *and* carries the brand (athletics, campaign sites) | medium | 35 |
+| Its own homepage's copyright notice names the seed's organization (anyone can type a name into a footer, so this reaches *needs review* at most, never control) | medium | 40 |
 | Brand label in the name; SEC subsidiary match; linked from the seed site | weak | 5–10 |
 | Parking or for-sale service (NS, redirect or page text) | negative | −50 |
 | RDAP registrant / certificate names a different organization | negative | −40 / −20 |
