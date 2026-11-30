@@ -1,6 +1,6 @@
 """domainfinder: find more domains owned by the company behind a seed domain."""
 
-__version__ = "1.8.0"
+__version__ = "1.8.1"
 NAME = "domainfinder"
 BANNER = f"{NAME} {__version__}"
 TAGLINE = "Finds the other domains an organization owns, from one root domain."

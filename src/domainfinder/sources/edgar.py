@@ -26,6 +26,17 @@ NOT_NAMES = re.compile(r"^(name|jurisdiction|state|country|subsidiar|percent|own
 EX21_NAME = re.compile(r"(?:ex|exhibit)[-_.]?21", re.I)
 HREF = re.compile(r'href="([^"]+)"', re.I)
 
+# The SEC's SGML wrapper (<DOCUMENT><TYPE>EX-21<FILENAME>x.htm ... <TEXT>):
+# its fields are not subsidiary names.
+SGML_HEADER = re.compile(r"<DOCUMENT>.*?<TEXT>|</TEXT>\s*</DOCUMENT>", re.I | re.S)
+NON_TEXT = re.compile(r"<(script|style|head)\b.*?</\1\s*>|<!--.*?-->", re.I | re.S)
+# Closing (or opening) a block ends a name; inline wrappers inside one (a
+# spacer <div style="display:inline-block">) are spaces.
+BLOCK_BREAK = re.compile(r"<(?:div|p|br|li|h\d)\b(?![^>]*inline-block)[^>]*>|</(?:p|li|h\d)\s*>", re.I)
+LEGAL_FORM_END = re.compile(
+    r"\b(?:inc|incorporated|llc|l\.l\.c|llp|lp|l\.p|ltd|limited|corp|corporation|co|company|gmbh|ag|s\.?a|"
+    r"s\.?a\.?s|s\.?r\.?l|b\.?v|n\.?v|plc|pty|pte|oy|ab|a/s|aps|kk|ltda|s\.?de\s+r\.?l\.?(?:\s+de\s+c\.?v)?)\.?$",
+    re.I)
 ROW = re.compile(r"<tr[^>]*>(.*?)</tr>", re.I | re.S)
 TABLE = re.compile(r"<table[^>]*>(.*?)</table>", re.I | re.S)
 
@@ -44,7 +55,10 @@ def _name_column(rows: list[list[str]]) -> int:
 
 
 def subsidiary_names(doc: str) -> list[str]:
-    """Subsidiary names from an Exhibit 21: only each table's name column."""
+    """Subsidiary names from an Exhibit 21: each table's name column; for an
+    exhibit without tables (fixed-layout pages place every cell in its own
+    positioned <div>), the text blocks that end in a legal form."""
+    doc = SGML_HEADER.sub("", doc)
     names: list[str] = []
     cells: list[str] = []
     for table in TABLE.findall(doc) or ([doc] if ROW.search(doc) else []):
@@ -55,7 +69,10 @@ def subsidiary_names(doc: str) -> list[str]:
         col = _name_column(rows)
         cells += [r[col] for r in rows if col < len(r) and r[col]]
     if not cells:
-        cells = doc.splitlines()
+        # No table: one name per block, and only blocks that read as a company
+        # (jurisdictions, percentages and headings carry no legal form).
+        text = BLOCK_BREAK.sub("\n", NON_TEXT.sub(" ", doc))
+        cells = [b for b in (_text(x) for x in text.split("\n")) if LEGAL_FORM_END.search(b)]
     for raw in cells:
         text = " ".join(htmllib.unescape(TAG.sub(" ", raw)).split())
         if not (3 <= len(text) <= 90) or NOT_NAMES.match(text):
