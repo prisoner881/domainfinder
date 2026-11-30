@@ -128,7 +128,8 @@ class HackerTargetSource(Source):
             found = {d for d in (registrable(x) for x in lines) if d}
             if len(lines) >= HT_CAP:
                 capped.append((h, lines[-1]))
-            if how == "union" and len(found) >= SHARED_NS_COUNT:
+            own_ns = registrable(h) == ctx.seed.domain  # a.ns.zdp.com: the seed's own DNS, never a provider's
+            if how == "union" and len(found) >= SHARED_NS_COUNT and not own_ns:
                 # Not the seed's own nameserver: a DNS service shared by many
                 # unrelated domains. Don't pull them in; tell the scorer.
                 ctx.shared_ns_domains.add(registrable(h) or h)
