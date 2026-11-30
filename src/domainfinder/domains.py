@@ -9,8 +9,11 @@ from urllib.parse import urljoin, urlsplit
 import tldextract
 
 # suffix_list_urls=() → use the snapshot shipped with tldextract: no network,
-# deterministic results in tests.
-_extract = tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None)
+# deterministic results in tests. Registry-run second-level zones the
+# snapshot lacks are added: India's bank.in / fin.in (mandatory for banks and
+# financial institutions since 2025) hold one domain per bank, like a TLD.
+EXTRA_SUFFIXES = ("bank.in", "fin.in")
+_extract = tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None, extra_suffixes=EXTRA_SUFFIXES)
 
 _LABEL = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
 

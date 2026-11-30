@@ -514,7 +514,13 @@ class Scorer:
         # --- parking --------------------------------------------------------------------
         park = [h for h in fp.ns if data.is_parking_host(h)]
         park += [h for h in later if data.is_parking_host(h)]
-        if park or fp.web.parking_marker:
+        if not park and fp.web.parking_marker and len(infra_channels(ev)) >= 2:
+            # A phrase like "is available for purchase" on a page the seed's own
+            # infrastructure serves (a museum gift shop, a product page) is not a
+            # parking page: parking shows in nameservers or redirects.
+            add("parking_text_ignored", I, f"page text '{fp.web.parking_marker}' ignored: served by the "
+                "organization's own infrastructure", 0)
+        elif park or fp.web.parking_marker:
             flags["parked"] = True
             why = f"parking/for-sale service {park[0]}" if park else f"parking page ('{fp.web.parking_marker}')"
             add("parked", N, why)
