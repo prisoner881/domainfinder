@@ -319,6 +319,8 @@ class RdapClient:
         self.whois_fallback = False
         self.registrar_lookups = 0  # registrar lookups attempted (cache hits included)
         self.whois_recovered = 0
+        self.whois_topped = 0  # registrant organizations filled in from WHOIS when RDAP left it blank
+        self._topup: list[tuple[RdapInfo, str]] = []  # (info, domain): RDAP answered, organization blank
         self._retry: list[tuple[str, RdapInfo, str]] = []  # (registrar URL, info to complete, domain)
         self._deferred: dict[str, tuple[str, RdapInfo]] = {}  # domain -> (registrar URL, info)
         self._cool: dict[str, float] = {}  # registrar host -> back off until (epoch seconds)
@@ -351,6 +353,8 @@ class RdapClient:
                 self._deferred[domain] = (href, info)
             elif not await self._registrar(href, info):
                 self._retry.append((href, info, domain))
+            elif not info.registrant_org:
+                self._topup.append((info, domain))
         return info
 
     def deferred(self) -> set[str]:
@@ -372,6 +376,8 @@ class RdapClient:
                     await asyncio.sleep(spacing)
                 if not await self._registrar(href, info):
                     self._retry.append((href, info, d))
+                elif not info.registrant_org:
+                    self._topup.append((info, d))
 
         await asyncio.gather(*(one_host(items) for items in by_host.values()))
         return sum(len(v) for v in by_host.values())
@@ -407,6 +413,23 @@ class RdapClient:
 
         results = await asyncio.gather(*(one_host(h, items) for h, items in by_host.items()))
         return sum(results)
+
+    async def whois_topup(self, per_run: int = 300) -> int:
+        """Registrar lookups that answered with the registrant organization
+        blank: some registrars redact it in RDAP but still publish it in their
+        WHOIS. Ask the WHOIS (when `whois_fallback` is on), filling only what
+        is missing. Returns how many organizations arrived."""
+        pending, self._topup = self._topup, []
+        if not self.whois_fallback:
+            return 0
+        got = 0
+        for info, d in pending[:per_run]:
+            before = info.registrant_org
+            await self._whois(d, info)
+            if info.registrant_org and not before:
+                got += 1
+        self.whois_topped += got
+        return got
 
     async def _registrar(self, href: str, info: RdapInfo, first: bool = True) -> bool:
         """One registrar lookup into `info`. Returns True when its data arrived

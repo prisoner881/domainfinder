@@ -221,7 +221,7 @@ Each rule adds an evidence item with points (the weights are in `verify.py → W
 | Same customer-specific DMARC reporting address at a vendor as the seed | medium | 25 |
 | DMARC reports addressed to the seed without specific authorization (anyone can write the address) | weak | 10 |
 | RDAP registrant org matches | strong | 60 |
-| A WHOIS/RDAP contact email (registrant, admin, technical, billing) at the seed's or a verified domain, from a role mailbox (`dnsadmin@`, `hostmaster@`, `domains@`, `trademarks@`, `it@`, …; long role words also with a prefix, e.g. `acmednsadmin@`) | strong | 50 |
+| A WHOIS/RDAP contact email (registrant, admin, technical, billing) at the seed's or a verified domain, from a role mailbox (`dnsadmin@`, `hostmaster@`, `domains@`, `trademarks@`, `it@`, …; long role words also with a prefix, e.g. `acmednsadmin@`); a person's mailbox counts too when the registration also repeats the seed's registrant phone number and street address | strong | 50 |
 | The same, from a person's own mailbox (staff and students register domains of their own with their work or school address); not control evidence | medium | 25 |
 | Same contact email (off the seed's domain), phone or street address as the seed's registrant/admin contacts | medium | 25 each |
 | CT: a current certificate with `O=` the seed's org | strong | 45 |
@@ -252,11 +252,11 @@ Several evidence items often come from one underlying fact: one mail setup gives
 | Channel | Evidence |
 |---|---|
 | delegation | nameservers under the seed's domain, same NS set |
-| zone | SOA contact (the authoritative servers actually serve the zone) |
+| zone | SOA contact (the authoritative servers actually serve the zone), a `localhost.<seed>` MX placeholder (the zone came from the seed's DNS template; never control on its own) |
 | mail | mail tenant, dedicated MX host, MX under the seed's domain, SPF, DMARC |
 | hosting | netblock, `www` CNAME under the seed's domain |
 | token | TXT verification token |
-| certificate | live certificate link or organization, CT co-certificate, CT organization |
+| certificate | live certificate link or organization, CT co-certificate, CT organization (an organization that only repeats the SEC subsidiary name a domain was guessed from scores but is not control evidence) |
 | website | redirect, CSP, analytics ID, link from the seed's site |
 | registration | registrant organization (RDAP, WhoisXML), WHOIS contacts, registrar and region, holding page, brand-named registrant |
 | name | brand in the name, SEC subsidiary |
@@ -330,7 +330,7 @@ RDAP is asked twice per domain: the registry (who the registrar is) and the regi
 
 * **Registrar lookups are made only where they can change a result.** Not for a domain already owned through two independent infrastructure matches, and not for a domain whose only evidence is its name (a registrant match could lift it to *needs review* at most). Held domains and everything in between still get them. Rejected name-only domains therefore show less registration detail.
 * **A registrar that answers 429 is left alone** until the time it names (Retry-After, or "retry after N hours"; one hour if neither), for the rest of the run and for later runs (the time is kept in the cache). Its cached answers are used meanwhile.
-* **Failed lookups get a slower second try**, then the registrar's **WHOIS** (port 43): the registry's WHOIS names the registrar's WHOIS server, whose answer carries the same fields (`--no-whois` turns this off).
+* **Failed lookups get a slower second try**, then the registrar's **WHOIS** (port 43): the registry's WHOIS names the registrar's WHOIS server, whose answer carries the same fields (`--no-whois` turns this off). The WHOIS is also asked when the registrar's RDAP answers but leaves the registrant organization blank (some registrars redact it in RDAP only); it fills only what is missing.
 * The `-v` notes count lookups made and skipped, and say why the failed ones failed and until when the tool is backing off.
 
 ### Cache

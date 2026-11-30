@@ -5,6 +5,57 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.11 — 2026-11-30
+
+Found by the research-based audit of sectors 23–42 (on 1.9.10).
+
+### Fixed
+- **Staff registering for the organization.** Since 1.9.9 a registrant
+  email at the seed's domain is control evidence only for a role mailbox;
+  a person's mailbox is medium, because staff and students register
+  domains of their own. A homebuilder's internal domains, registered by an
+  employee but with the company's own registrant phone number and street
+  address, dropped from owned to *needs review*. A person's mailbox now
+  counts as the organization's registration when the same registration also
+  repeats both the seed's registrant phone number and street address. With
+  either missing it stays medium. Across the corpus the combination
+  appears only on that company's domains; the university case that
+  motivated 1.9.9 (a researcher's mailbox and an expired university
+  certificate, but neither the phone nor the address) is unaffected.
+- **Registrant organizations a registrar's RDAP leaves blank.** A
+  brand-protection registrar now blanks the registrant organization in its
+  RDAP answers while its WHOIS still publishes it, so an equipment maker's
+  registrations lost "RDAP registrant <the company>" and about 45 of its
+  domains fell from owned to *needs review* or below (earlier runs had
+  used older cached RDAP answers). When a registrar's RDAP answers with the
+  organization blank, its WHOIS is now asked too (with `--whois`, the
+  default), filling only what is missing. A `-v` note counts them.
+- **Registrar holding names are proxies.** "Domain Licenses Limited" (a
+  registrar's proxy service holding domains for its clients) and
+  "Registry Services, LLC" (a registrar's placeholder on .tv
+  registrations) are not real owners; they no longer count as another
+  organization. Checked against every registrant organization in the run's
+  cached WHOIS answers: the other names on many domains are real companies
+  or already-known proxies.
+- **A `localhost.<seed>` MX placeholder is medium zone evidence.** 1.9.5
+  stopped counting it as "MX under the seed" (it is not mail service).
+  It still shows the zone was set up from the seed's DNS template, so it
+  now counts as medium, *zone* channel evidence (`mx_placeholder`, 25),
+  never control on its own: a spun-off business that kept the template
+  is not owned on it. In the corpus only one company uses the pattern; its
+  domains that also carry its current certificates or sit in its own
+  netblock return to owned, the rest stay below.
+- **Organization names that only repeat the subsidiary a domain was guessed
+  from.** A domain guessed from an Exhibit 21 subsidiary name whose
+  certificate or registrant names that same subsidiary says the name
+  twice: a same-named unrelated business (a US online grocer for a
+  distributor's UK subsidiary of the same name) looks identical. Such a
+  match keeps its points but is no longer control evidence (`cert_org_sub`,
+  `ct_org_sub`, `rdap_org_sub`), and the footer naming it no longer counts
+  either. The seed's own name, and domains found any other way, are
+  unaffected. Across the corpus it changes only that one domain; every
+  other such match has independent infrastructure evidence.
+
 ## 1.9.10 — 2026-11-30
 
 Found by the research-based audit of sectors 22 and 81 (on 1.9.9).

@@ -35,13 +35,16 @@ WEIGHTS = {
     "netblock": 50,
     "token": 50,
     "cert_org": 50,
+    "cert_org_sub": 50,
     "cert_link": 55,
     "ct_cocert": 50,
     "dmarc_auth": 50,
     "dmarc_vendor": 25,
     "dmarc_to_seed": 10,
     "rdap_org": 60,
+    "rdap_org_sub": 60,
     "ct_org_current": 45,
+    "ct_org_sub": 45,
     "ct_org_historic": 15,
     "ct_org_acquired": 25,
     "ct_org_acquired_historic": 5,
@@ -49,6 +52,7 @@ WEIGHTS = {
     "spf_seed": 35,
     "spf_shared": 20,
     "soa_rname": 25,
+    "mx_placeholder": 25,
     "registrar_region": 10,
     "registrar_brand": 5,
     "whois_email": 50,
@@ -126,16 +130,16 @@ ROLE_MAILBOX = re.compile(
 # earns a bonus (CORROBORATION_*). A kind missing here is a channel of its own.
 CHANNELS = {
     "delegation": ("namespace", "ns_set", "ns_set_partial"),
-    "zone": ("soa_rname",),
+    "zone": ("soa_rname", "mx_placeholder"),
     "mail": ("mail_tenant", "mx_host", "namespace_mx", "spf_seed", "spf_shared",
              "dmarc_auth", "dmarc_vendor", "dmarc_to_seed"),
     "hosting": ("netblock", "namespace_www"),
     "token": ("token",),
-    "certificate": ("cert_link", "ct_cocert", "cert_org", "ct_org_current", "ct_org_historic",
+    "certificate": ("cert_link", "ct_cocert", "cert_org", "cert_org_sub", "ct_org_sub", "ct_org_current", "ct_org_historic",
                     "ct_org_acquired", "ct_org_acquired_historic"),
     "website": ("redirect", "csp_trust", "csp_trust_brand", "csp_trust_one", "analytics",
                 "seed_link", "seed_link_brand", "copyright_org"),
-    "registration": ("rdap_org", "whois_org", "whois_email", "whois_email_person", "whois_email_same", "whois_phone",
+    "registration": ("rdap_org", "rdap_org_sub", "whois_org", "whois_email", "whois_email_person", "whois_email_same", "whois_phone",
                      "whois_street",
                      "registrar_region", "registrar_brand", "held_brand", "held", "held_brand_registrar", "brand_org",
                      "registrar_dns"),
@@ -246,6 +250,9 @@ class Scorer:
         self.review = review_threshold
         self.ct = ct_org_domains or {}
         self.subs = subsidiary_names or {}
+        # The seed organization's own names (not its subsidiaries'): set by the
+        # pipeline; used to tell a subsidiary-name match from the seed's own.
+        self.core_orgs: list[str] | None = None
         self.shared_ns_domains = set(shared_ns_domains or ())
         self.ct_cocerts = ct_cocerts or {}
         self.data = load_data()
@@ -307,14 +314,21 @@ class Scorer:
         ns_ours = sorted({r for r in (self._host_ours(h, verified, d) for h in fp.ns)
                           if r and r not in self.shared_ns_domains})
         # "localhost.zdp.com" as MX is a placeholder that says "no mail here",
-        # copied into many zones; it is not mail service run by the seed.
+        # copied into many zones; it is not mail service run by the seed. It
+        # does show the zone was set up from the seed's DNS template: medium,
+        # zone content, never control on its own (a spun-off business may keep
+        # the template it was handed).
         mx_ours = sorted({r for r in (self._host_ours(h, verified, d) for h in fp.mx
                                       if not h.lower().startswith("localhost.")) if r})
+        mx_placeholder = sorted({r for r in (self._host_ours(h, verified, d) for h in fp.mx
+                                             if h.lower().startswith("localhost.")) if r})
         cn_ours = sorted({r for r in (self._host_ours(h, verified, d) for h in fp.www_cname) if r})
         if ns_ours:
             add("namespace", S, f"nameservers under {ns_ours[0]}")
         if mx_ours:
             add("namespace_mx", S, f"MX under {mx_ours[0]}")
+        elif mx_placeholder:
+            add("mx_placeholder", M, f"MX placeholder localhost.{mx_placeholder[0]}: zone set up from its DNS template")
         if cn_ours:
             add("namespace_www", S, f"www CNAME to {cn_ours[0]}")
 
@@ -375,7 +389,11 @@ class Scorer:
         # --- organization names -------------------------------------------------
         if fp.cert.subject_org and is_meaningful(fp.cert.subject_org):
             if any_match(fp.cert.subject_org, self.seed.org_names):
-                add("cert_org", S, f"TLS certificate O={fp.cert.subject_org}")
+                if self._circular_org(fp.cert.subject_org, d, cand):
+                    add("cert_org_sub", S, f"TLS certificate O={fp.cert.subject_org} "
+                        f"(the subsidiary name it was found from)")
+                else:
+                    add("cert_org", S, f"TLS certificate O={fp.cert.subject_org}")
             elif self._brand_org(fp.cert.subject_org):
                 add("brand_org", W, f"TLS certificate O={fp.cert.subject_org} carries the brand name")
             elif not data.is_shared_hosting_org(fp.cert.subject_org):
@@ -386,8 +404,11 @@ class Scorer:
             add("proxy_registrant", I, f"RDAP registrant '{rorg}' is the registrar or a proxy; ignored", 0)
         elif rorg and is_meaningful(rorg):
             if any_match(rorg, self.seed.org_names):
-                add("rdap_org", S, f"RDAP registrant {rorg}")
-                flags["registration_match"] = True
+                if self._circular_org(rorg, d, cand):
+                    add("rdap_org_sub", S, f"RDAP registrant {rorg} (the subsidiary name it was found from)")
+                else:
+                    add("rdap_org", S, f"RDAP registrant {rorg}")
+                    flags["registration_match"] = True
             elif self._brand_org(rorg):
                 add("brand_org", W, f"RDAP registrant {rorg} carries the brand name")
             else:
@@ -405,8 +426,11 @@ class Scorer:
             else:
                 add("ct_org_acquired_historic", W, f"CT: only expired certificates O={hit.org}, a name found on "
                     f"{hit.acquired} (last {hit.latest_not_after[:10]})")
-        elif hit and not any(e.kind == "cert_org" for e in ev):
-            if hit.current:
+        elif hit and not any(e.kind in ("cert_org", "cert_org_sub") for e in ev):
+            if hit.current and self._circular_org(hit.org, d, cand):
+                add("ct_org_sub", S, f"CT: current certificate O={hit.org} (valid to {hit.latest_not_after[:10]}; "
+                    f"the subsidiary name it was found from)")
+            elif hit.current:
                 add("ct_org_current", S, f"CT: current certificate O={hit.org} (valid to {hit.latest_not_after[:10]})")
             else:
                 add("ct_org_historic", W, f"CT: only expired certificates O={hit.org} (last {hit.latest_not_after[:10]})")
@@ -666,7 +690,11 @@ class Scorer:
         - A registrant/admin/tech/billing email at the seed's domain (or a
           verified one): strong, and evidence of control. For gTLDs, ICANN
           requires registrars to verify the registrant's email address, and an
-          outsider cannot receive mail at the seed's domain.
+          outsider cannot receive mail at the seed's domain. Only for a role
+          mailbox (1.9.9): a person's own mailbox there is medium, unless the
+          registration also repeats the seed's registrant phone number and
+          street address (1.9.11), when it is staff registering for the
+          organization.
         - The same email address, phone number or street address as the seed's
           registrant/admin contact: medium. Supporting only: such details can be
           shared (a law firm, an agency, a parent company's office).
@@ -679,6 +707,19 @@ class Scorer:
         if not cr.contacts:
             return
         shared = set(sr.registrar_contacts) | set(cr.registrar_contacts)
+        owner_roles = ("registrant", "administrative")
+        mine = [c for c in cr.contacts if c["role"] in owner_roles]
+        seeds = [c for c in sr.contacts if c["role"] in owner_roles]
+        same: dict[str, dict] = {}  # attr -> the candidate contact repeating the seed's value
+        if mine and seeds:
+            for attr in ("email", "phone", "street"):
+                seed_values = {c[attr] for c in seeds if c.get(attr)} - shared
+                if attr == "email":  # an email at the seed's domain is handled below
+                    seed_values = {v for v in seed_values
+                                   if not self._ours(registrable(v.split("@", 1)[1]), verified)}
+                hit = next((c for c in mine if c.get(attr) in seed_values), None)
+                if hit:
+                    same[attr] = hit
         for c in cr.contacts:
             e = c.get("email")
             if not e or e in shared:
@@ -687,24 +728,23 @@ class Scorer:
             if dom and dom != fp.domain and self._ours(dom, verified):
                 if ROLE_MAILBOX.match(e.split("@", 1)[0]):
                     add("whois_email", Strength.STRONG, f"WHOIS {c['role']} contact email is at {dom}")
+                elif "phone" in same and "street" in same:
+                    # A staff mailbox on a registration that repeats the seed's
+                    # own registrant phone number and street address: someone
+                    # registering for the organization, not for themselves.
+                    add("whois_email", Strength.STRONG,
+                        f"WHOIS {c['role']} contact email is a staff mailbox at {dom}, "
+                        f"with {self.seed.fp.domain}'s registrant phone and street address")
                 else:
                     # A person's own mailbox: staff and students can register
                     # domains of their own with their work or school address.
                     add("whois_email_person", Strength.MEDIUM,
                         f"WHOIS {c['role']} contact email is a person's mailbox at {dom}")
                 break
-        owner_roles = ("registrant", "administrative")
-        mine = [c for c in cr.contacts if c["role"] in owner_roles]
-        seeds = [c for c in sr.contacts if c["role"] in owner_roles]
-        if not mine or not seeds:
-            return
         for attr, kind, what in (("email", "whois_email_same", "contact email address"),
                                   ("phone", "whois_phone", "phone number"),
                                   ("street", "whois_street", "street address")):
-            seed_values = {c[attr] for c in seeds if c.get(attr)} - shared
-            if attr == "email":  # an email at the seed's domain is already strong evidence above
-                seed_values = {v for v in seed_values if not self._ours(registrable(v.split("@", 1)[1]), verified)}
-            hit = next((c for c in mine if c.get(attr) in seed_values), None)
+            hit = same.get(attr)
             if hit:
                 add(kind, Strength.MEDIUM, f"same WHOIS {hit['role']} {what} as {self.seed.fp.domain}'s")
 
@@ -722,6 +762,18 @@ class Scorer:
         heads |= {"".join(p) for k in range(2, min(len(toks), 4) + 1) for p in permutations(toks[:k])}
         labels = {b.replace("-", "") for b in self.seed.brand_labels}  # zyntara-data → zyntaradata
         return bool(toks) and any(len(b) >= 3 and b in heads for b in labels)
+
+    def _circular_org(self, org: str, d: str, cand: Candidate) -> bool:
+        """A certificate or registrant organization that matches only because
+        it repeats the SEC subsidiary name the domain was guessed from (and
+        nothing else found it): a same-named unrelated business looks the same,
+        so it scores as before but is not control evidence. The seed's own name
+        is never circular."""
+        guessed = self.subs.get(d)
+        if not guessed or set(cand.sources) - {"edgar"} or not same_org(org, guessed):
+            return False
+        core = self.core_orgs if self.core_orgs is not None else self.seed.org_names[:1]
+        return not any_match(org, core)
 
     def _copyright_holder(self, fp: Fingerprint, allow_guessed: bool = False) -> str:
         """The seed's organization, as named in the candidate's own page's

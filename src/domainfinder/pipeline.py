@@ -385,6 +385,7 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
     scorer = Scorer(profile, settings.high_threshold, settings.review_threshold,
                     ctx.ct_org_domains, ctx.subsidiary_names, ctx.shared_ns_domains, ctx.ct_cocerts)
     scorer.attested = attested_set
+    scorer.core_orgs = list(org_names)
     scorer.anchors = [fp for fp, _ in items if fp.domain in attested_set and fp.registered is not False]
     results = score_all(scorer, items)
     results = await complete_registrars(collectors, scorer, items, results, tick)
@@ -593,6 +594,7 @@ async def complete_registrars(collectors, scorer, items, results, tick=None):
     await rdap.fetch_deferred(need)
     if rdap._retry:
         await rdap.retry_failed()
+    await rdap.whois_topup()
     return score_all(scorer, items)
 
 
@@ -615,6 +617,9 @@ def registrar_note(rdap) -> str:
         note += f"; still without registrar data: {sum(rdap.registrar_failures.values())}"
     if rdap.whois_recovered:
         note += f"; {rdap.whois_recovered} completed from the registrar's WHOIS"
+    if rdap.whois_topped:
+        note += (f"; {rdap.whois_topped} registrant organization(s) the registrar's RDAP left blank "
+                 f"taken from its WHOIS")
     return note
 
 
