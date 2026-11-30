@@ -24,21 +24,42 @@ def permutations(labels: list[str], seed: str, suffixes: list[str]) -> list[str]
     return out
 
 
-async def registered_names(ctx: SourceContext, names: list[str], parallel: int = 16) -> list[str]:
-    """Cheap existence check: NS, then SOA. Only registered names get verified."""
+async def registered_names(ctx: SourceContext, names: list[str], parallel: int = 16, attempts: int = 3,
+                           pause: float = 2.0, unchecked: list[str] | None = None) -> list[str]:
+    """Cheap existence check: NS, then SOA. Only registered names get verified.
+
+    A DNS error is not an answer: a name whose lookups fail is asked again
+    (up to `attempts` times, a pause apart) instead of being taken as
+    unregistered, and names that never answered are added to `unchecked`."""
     sem = asyncio.Semaphore(parallel)
     found: list[str] = []
 
-    async def check(d: str):
+    async def once(d: str) -> str:
+        """'yes', 'no' or 'error'."""
         async with sem:
             ns = await ctx.resolver.query(d, "NS")
             if ns.status == "ok":
-                found.append(d)
-                return
+                return "yes"
             if ns.status in ("nodata", "error"):
                 soa = await ctx.resolver.query(d, "SOA")
                 if soa.status == "ok":
-                    found.append(d)
+                    return "yes"
+                if "error" in (ns.status, soa.status) and soa.status != "nxdomain" and ns.status != "nxdomain":
+                    return "error"
+            return "no"
+
+    async def check(d: str):
+        for i in range(attempts):
+            got = await once(d)
+            if got == "yes":
+                found.append(d)
+                return
+            if got == "no":
+                return
+            if i + 1 < attempts:
+                await asyncio.sleep(pause)
+        if unchecked is not None:
+            unchecked.append(d)
 
     await asyncio.gather(*(check(d) for d in names))
     return sorted(found)
@@ -50,8 +71,13 @@ class _TldSweep(Source):
 
     async def candidates(self, ctx: SourceContext) -> list[Candidate]:
         names = permutations(ctx.brand_labels, ctx.seed.domain, await self.suffixes(ctx))
-        found = await registered_names(ctx, names)
-        ctx.notes.append(f"{self.name}: {len(found)} of {len(names)} permutations are registered")
+        unchecked: list[str] = []
+        found = await registered_names(ctx, names, unchecked=unchecked)
+        note = f"{self.name}: {len(found)} of {len(names)} permutations are registered"
+        if unchecked:
+            note += (f"; {len(unchecked)} could not be checked (DNS errors after retries): "
+                     f"{', '.join(sorted(unchecked)[:10])}{' …' if len(unchecked) > 10 else ''}")
+        ctx.notes.append(note)
         return [Candidate(domain=d, sources={self.name: f"brand label .{d.split('.', 1)[1]}"}) for d in found]
 
 

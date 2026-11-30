@@ -105,3 +105,9 @@ okta.com
 oktacdn.com
 imperva.com
 incapsula.com
+godaddy.com
+secureserver.net
+dev-godaddy.com
+dev-secureserver.net
+test-godaddy.com
+test-secureserver.net

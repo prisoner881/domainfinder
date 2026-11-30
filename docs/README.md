@@ -186,7 +186,7 @@ Every crt.sh search (`crtsh-org`, `crtsh-san`, `acq-ct`, and the seed's organiza
 |---|---|---|
 | `crtsh-org` | ✓ | crt.sh certificates whose Subject `O=` is the seed's organization: current and expired, with recency recorded. The strongest free source. |
 | `crtsh-san` | ✓ | Other registrable domains in the SANs of the seed's current certificates. |
-| `cctld` | ✓ | The brand label on ~80 country-code suffixes (`data/cctlds.txt`). An NS/SOA lookup first; only registered names go on to verification. |
+| `cctld` | ✓ | The brand label on ~80 country-code suffixes (`data/cctlds.txt`). An NS/SOA lookup first; only registered names go on to verification. A lookup that fails with a DNS error is retried twice; names that still can't be checked are listed in the note, not taken as unregistered. |
 | `gtld` | ✓ | The brand label on ~35 common generic TLDs (`data/gtlds.txt`: `.net`, `.org`, `.info`, `.biz`, `.io`, `.ai`, `.app`, `.dev`, …), checked the same way. `--all-tlds` uses IANA's list of every TLD instead (about 1,400, fetched live and cached for a week). |
 | `seed-links` | ✓ | Domains linked from the seed's homepage, its CSP header and its live certificate. |
 | `csp` | ✓ | A second pass, one hop out: domains named in the Content-Security-Policy of owned and needs-review domains become candidates and are verified like any other. Turn it off with `--no-csp`. |

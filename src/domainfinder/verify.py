@@ -686,9 +686,16 @@ class Scorer:
         copyright notice (not a redirect target's page)."""
         if not own_page(fp.web, fp.domain):
             return ""
+        guessed_from = self.subs.get(fp.domain, "")
         for name in fp.web.copyright_orgs:
-            if is_meaningful(name) and any_match(name, self.seed.org_names):
-                return name
+            if not is_meaningful(name) or not any_match(name, self.seed.org_names):
+                continue
+            # A domain guessed from an SEC subsidiary's name whose footer names
+            # that same subsidiary says the name twice, not who runs the site
+            # (a same-named business would look identical).
+            if guessed_from and same_org(name, guessed_from):
+                continue
+            return name
         return ""
 
     def _org_name_label(self, domain: str) -> str:
