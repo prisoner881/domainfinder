@@ -221,7 +221,8 @@ Each rule adds an evidence item with points (the weights are in `verify.py → W
 | Same customer-specific DMARC reporting address at a vendor as the seed | medium | 25 |
 | DMARC reports addressed to the seed without specific authorization (anyone can write the address) | weak | 10 |
 | RDAP registrant org matches | strong | 60 |
-| A WHOIS/RDAP contact email (registrant, admin, technical, billing) at the seed's or a verified domain | strong | 50 |
+| A WHOIS/RDAP contact email (registrant, admin, technical, billing) at the seed's or a verified domain, from a role mailbox (`dnsadmin@`, `hostmaster@`, `domains@`, `trademarks@`, `it@`, …) | strong | 50 |
+| The same, from a person's own mailbox (staff and students register domains of their own with their work or school address); not control evidence | medium | 25 |
 | Same contact email (off the seed's domain), phone or street address as the seed's registrant/admin contacts | medium | 25 each |
 | CT: a current certificate with `O=` the seed's org | strong | 45 |
 | CT: only expired certificates with that `O=` (divested? e.g. a spun-off business unit's domain) | weak | 15 |
