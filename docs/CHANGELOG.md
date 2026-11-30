@@ -5,6 +5,21 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.8.1 — 2026-11-29
+
+Found by the per-company audit of the validation run (sector 11, on 1.8.0).
+
+### Fixed
+- **Exhibit 21 documents without tables.** Some filing software lays the
+  exhibit out as a fixed page, every cell in its own positioned `<div>`, with
+  the whole body on one line. With no table, the parser fell back to reading
+  lines: the body line was too long to be a name and was dropped, and the
+  SEC's SGML wrapper lines were taken as names instead, so a food producer's
+  14 subsidiaries became two guesses made from the exhibit's file name. The
+  wrapper (`<DOCUMENT>` … `<TEXT>`) is now removed first, and a table-less
+  exhibit is read block by block, keeping only text that ends in a legal
+  form (jurisdictions, percentages and headings don't).
+
 ## 1.8.0 — 2026-11-29
 
 ### Added
