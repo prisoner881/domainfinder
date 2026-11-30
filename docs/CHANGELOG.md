@@ -5,6 +5,27 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.7 — 2026-11-30
+
+Found by the per-company audit of the validation run (on 1.9.6).
+
+### Fixed
+- **DNS errors in the TLD sweep are retried, not counted as "unregistered".**
+  A ccTLD/gTLD permutation whose NS and SOA lookups both failed was dropped
+  silently, so owned domains (a utility's `.org`, a fruit company's `.ai`, an
+  oil major's `.co.in`) appeared and disappeared from run to run. A failed
+  check is retried twice, a pause apart, and the note reports any names that
+  still could not be checked.
+- **Circular footer evidence.** A domain guessed from an SEC subsidiary's
+  name whose footer names that same subsidiary got copyright evidence (+40,
+  since 1.9.5 counts Exhibit 21 names as the organization's): the name counted
+  twice, and a same-named countertop business reached *needs review* for an
+  aggregates producer. Footer evidence no longer counts on such a domain; it
+  still counts on domains found any other way.
+- **GoDaddy's service domains** (godaddy.com, secureserver.net and their dev-
+  and test- variants) are never candidates; they arrived from a
+  Content-Security-Policy header.
+
 ## 1.9.6 — 2026-11-30
 
 Found by the research-based audit of sectors 23–52 (on 1.9.3).
