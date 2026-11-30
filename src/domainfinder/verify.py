@@ -274,7 +274,10 @@ class Scorer:
         # --- infrastructure in the seed's own namespace ---------------------
         ns_ours = sorted({r for r in (self._host_ours(h, verified, d) for h in fp.ns)
                           if r and r not in self.shared_ns_domains})
-        mx_ours = sorted({r for r in (self._host_ours(h, verified, d) for h in fp.mx) if r})
+        # "localhost.zdp.com" as MX is a placeholder that says "no mail here",
+        # copied into many zones; it is not mail service run by the seed.
+        mx_ours = sorted({r for r in (self._host_ours(h, verified, d) for h in fp.mx
+                                      if not h.lower().startswith("localhost.")) if r})
         cn_ours = sorted({r for r in (self._host_ours(h, verified, d) for h in fp.www_cname) if r})
         if ns_ours:
             add("namespace", S, f"nameservers under {ns_ours[0]}")

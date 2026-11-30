@@ -167,6 +167,8 @@ class EdgarSource(Source):
             return []
         out: dict[str, Candidate] = {}
         for name in subsidiary_names(r.text):
+            if name not in ctx.sec_subsidiaries:
+                ctx.sec_subsidiaries.append(name)
             for g in guesses(name):
                 if g == ctx.seed.domain:
                     continue

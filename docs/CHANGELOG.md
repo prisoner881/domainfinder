@@ -5,6 +5,29 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.5 — 2026-11-30
+
+Found by the research-based audit of sector 31 (manufacturing, on 1.9.3).
+
+### Fixed
+- **The seed's own nameservers are never shared DNS.** A reverse-NS host
+  serving 200+ domains is treated as a DNS provider's; a conglomerate's own
+  `a.ns.<seed>` served 500+ of its own domains, was taken for a provider, and
+  all of them were dropped as candidates. Its own domains also lost the
+  "nameservers under the seed" evidence, because the seed's domain was then
+  marked as pooled DNS. A host under the seed's own domain is now never
+  treated that way.
+- **HTML-escaped names are decoded.** A registry returned "The Procter &amp;
+  Gamble Company"; it didn't match the organization and cost the domain 40
+  points as another company's.
+- **SEC Exhibit 21 subsidiaries are the organization's own names when
+  scoring**, like GLEIF's consolidated subsidiaries. Registrations held by a
+  listed subsidiary (an engine maker's turbine and locomotive units) counted
+  as another company's.
+- **A `localhost.<domain>` MX is a placeholder,** not mail run by that domain:
+  a spun-off business's zone that still pointed MX at `localhost.<seller>`
+  got "MX under the seller" evidence.
+
 ## 1.9.4 — 2026-11-30
 
 Found by the triage and research-based audit of sectors 22–62 (on 1.9.3).

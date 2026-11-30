@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html as htmllib
 import re
 import unicodedata
 
@@ -19,7 +20,9 @@ def normalize(name: str) -> str:
     """'Zyntara Data Processing, Inc.' → 'zyntara data processing'."""
     if not name:
         return ""
-    s = unicodedata.normalize("NFKD", name)
+    # Registries and certificate tools sometimes hand back HTML-escaped text
+    # ("Procter &amp; Gamble"); decode it first.
+    s = unicodedata.normalize("NFKD", htmllib.unescape(name))
     s = "".join(ch for ch in s if not unicodedata.combining(ch)).lower()
     s = s.replace("&", " and ")
     s = re.sub(r"[^a-z0-9]+", " ", s)

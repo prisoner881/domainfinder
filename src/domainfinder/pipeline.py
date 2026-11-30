@@ -354,12 +354,18 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
     stage, stage_total = "verifying candidates", len(cands)
     items = list(await asyncio.gather(*(fp_one(c) for c in cands)))
     scoring_orgs = list(org_names)
-    if fam:
-        from .orgnames import any_match
+    from .orgnames import any_match
 
+    if fam:
         for n in fam.names():
             if not any_match(n, scoring_orgs):
                 scoring_orgs.append(n)
+    # The legal entities the seed's own SEC filing lists as its subsidiaries
+    # are its own, like GLEIF's consolidated subsidiaries: a registrant or
+    # certificate naming one is not another organization.
+    for n in ctx.sec_subsidiaries:
+        if is_meaningful(n) and not any_match(n, scoring_orgs):
+            scoring_orgs.append(n)
     if attested_set:
         scoring_orgs += await attested_names(collectors, items, attested_set, org_names, ctx)
     profile = SeedProfile.build(seed_fp, scoring_orgs, brand_labels)
