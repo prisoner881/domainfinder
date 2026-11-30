@@ -84,8 +84,9 @@ def brand_fit(org: str, brand: str) -> int:
     the label ('Fresh Monte Produce Inc.' for freshmonte), 2 = its initials
     ('Zyntara Data Processing' for zdp), 1 = the label starts a later word
     or is made of the name's whole words in another order ('Monte Fresh
-    Produce N.A.' for freshmonte), 0 = no fit."""
-    brand = (brand or "").lower()
+    Produce N.A.' for freshmonte), 0 = no fit. A hyphenated label is read
+    without its hyphens ('Zyntara Data Ltd' is the name of zyntara-data)."""
+    brand = re.sub(r"[^a-z0-9]", "", (brand or "").lower())
     toks = normalize(org).split()
     if len(brand) < 3 or not toks:
         return 0

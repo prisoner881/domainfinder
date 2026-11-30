@@ -5,6 +5,21 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.3 — 2026-11-29
+
+Found by the per-company audit of the validation run (sector 22, on 1.9.2).
+
+### Fixed
+- **Hyphenated domain labels fit organization names.** Names are compared
+  run together ("zyntaradata"), but the label kept its hyphen
+  ("zyntara-data"), so nothing ever fitted a hyphenated seed. A utility whose
+  certificates name an operating subsidiary got the loud "belongs to a
+  subsidiary" warning for its own parent's domain, because the parent named
+  like the domain was never adopted (1.7.4/1.7.6). The same comparison gates
+  subdomain certificates in the organization's name, the copyright-notice
+  fallback and registrants carrying the brand. Hyphens are now ignored when
+  a label is compared with a name.
+
 ## 1.9.2 — 2026-11-29
 
 Found by the per-company audit of the validation run (sector 21, on 1.9.1).

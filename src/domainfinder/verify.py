@@ -669,7 +669,8 @@ class Scorer:
         # words, all of them and each once, spell the brand in another order
         # (a regional sibling of 'Monte Fresh Produce N.A., Inc.').
         heads |= {"".join(p) for k in range(2, min(len(toks), 4) + 1) for p in permutations(toks[:k])}
-        return bool(toks) and any(len(b) >= 3 and b in heads for b in self.seed.brand_labels)
+        labels = {b.replace("-", "") for b in self.seed.brand_labels}  # zyntara-data → zyntaradata
+        return bool(toks) and any(len(b) >= 3 and b in heads for b in labels)
 
     def _copyright_holder(self, fp: Fingerprint) -> str:
         """The seed's organization, as named in the candidate's own page's
