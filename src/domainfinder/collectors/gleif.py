@@ -190,9 +190,16 @@ async def prefer_named_parent(http: Http, fam: Family, brand: str) -> tuple[Fami
     def fit(e: Entity) -> int:
         return max((brand_fit(n, brand) for n in (e.legal_name, *e.other_names)), default=0)
 
+    def same_name(a: Entity, b: Entity) -> bool:
+        # 'CONOCOPHILLIPS COMPANY' and its parent 'CONOCOPHILLIPS': one name,
+        # only the legal form differs. The domain is the parent's as much as
+        # the subsidiary's, and the parent is the group.
+        return bool(normalize(a.legal_name)) and normalize(a.legal_name) == normalize(b.legal_name)
+
     own = fit(fam.entity)
     for parent in (fam.direct_parent, fam.ultimate_parent):
-        if parent and parent.lei != fam.entity.lei and fit(parent) > own:
+        if parent and parent.lei != fam.entity.lei and (
+                fit(parent) > own or (own > 0 and fit(parent) == own and same_name(parent, fam.entity))):
             up = await family(http, parent)
             return up, (f"{fam.entity.legal_name} is a subsidiary of {parent.legal_name}, and the seed's domain is "
                         f"named after {parent.legal_name}, so it is taken as the seed's organization")
