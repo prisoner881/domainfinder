@@ -1,0 +1,15 @@
+# Registrar entities that belong to one brand-protection provider (regional
+# subsidiaries, trading names). "family keyword": the keyword is a
+# case-insensitive substring of the registrar name. Two registrars in one
+# family are the same provider (a company's .au names sit with the provider's
+# Australian entity, its .com names with the US one).
+csc csc corporate domains
+csc corporation service company
+csc cscglobal
+csc csc digital brand services
+markmonitor markmonitor
+comlaude com laude
+comlaude nom-iq
+godaddycorp godaddy corporate domains
+godaddycorp brandsight
+safenames safenames

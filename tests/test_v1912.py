@@ -14,3 +14,4 @@ def test_brand_org_with_a_suffix_word_in_the_label():
 def test_short_brands_still_need_three_letters():
     s = Scorer(SeedProfile.build(seed_fp(), [], ["pg"]), 70, 40)
     assert not s._brand_org("PG ehf.")
+

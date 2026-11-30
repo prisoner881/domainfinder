@@ -5,6 +5,28 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.13 — 2026-11-30
+
+Found by the research-based audit of sectors 21 and 31 (on 1.9.12).
+
+### Fixed
+- **Reverse-NS candidates are no longer dropped on a DNS error.** Each
+  domain from a capped HackerTarget list is checked by DNS (NS set and zone
+  administrator); a lookup error counted as "no match", so a transient
+  failure silently dropped real domains (an oil major lost two country
+  domains between runs). Errors are now retried, as in the TLD sweep
+  (three attempts, two seconds apart); a definite answer is not.
+- **One brand-protection provider's regional entities are one registrar.**
+  The "site the organization runs for a client" rule (the seed's
+  certificate on a domain registered by someone else) compared registrar
+  names exactly, so a consumer-goods company's Canadian, Australian and
+  Czech brand sites, registered through its provider's local entities
+  ("Corporation Service Company (Aust) Pty Ltd" against "CSC Corporate
+  Domains, Inc."), were held at *needs review*. A short provider list
+  (`registrar_families.txt`) groups such entities. Across the corpus this
+  lifts 12 domains, all that company's brand sites; the rule's other
+  verdicts are unchanged.
+
 ## 1.9.12 — 2026-11-30
 
 Found by the research-based audit of sector 23 (on 1.9.11).

@@ -45,6 +45,7 @@ class ReferenceData:
     holding_ns: tuple[str, ...]
     brand_registrars: tuple[str, ...]
     privacy_proxies: tuple[str, ...]
+    registrar_families: tuple[tuple[str, str], ...] = ()
     common_third_party: frozenset[str] = frozenset()
     holding_registrars: dict[str, str] = field(default_factory=dict)  # holding IP / NS domain -> registrar
     _org_res: tuple[re.Pattern, ...] = field(default=(), repr=False)
@@ -94,6 +95,11 @@ class ReferenceData:
     def is_shared_hosting_org(self, org: str) -> bool:
         org = (org or "").lower()
         return any(r.search(org) for r in self._org_res)
+
+    def registrar_family(self, registrar: str) -> str:
+        """The brand-protection provider a registrar entity belongs to, or ""."""
+        r = (registrar or "").lower()
+        return next((fam for fam, k in self.registrar_families if k in r), "")
 
     def is_brand_registrar(self, registrar: str) -> bool:
         r = (registrar or "").lower()
@@ -145,6 +151,7 @@ def load() -> ReferenceData:
         holding_registrars={h[3:].split()[0]: h.split()[1] for h in holding
                             if h[:3] in ("ip:", "ns:") and len(h.split()) > 1},
         brand_registrars=tuple(_read_lines("brand_protection_registrars.txt")),
+        registrar_families=tuple(tuple(line.split(" ", 1)) for line in _read_lines("registrar_families.txt")),
         privacy_proxies=tuple(_read_lines("privacy_proxies.txt")),
         common_third_party=frozenset(_read_lines("common_third_party.txt")),
         _org_res=tuple(re.compile(r"(?<![a-z0-9])" + re.escape(o) + r"(?![a-z0-9])") for o in orgs),
