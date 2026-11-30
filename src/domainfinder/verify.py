@@ -7,6 +7,7 @@ classification rules are in classify().
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from itertools import permutations
@@ -51,6 +52,7 @@ WEIGHTS = {
     "registrar_region": 10,
     "registrar_brand": 5,
     "whois_email": 50,
+    "whois_email_person": 25,
     "whois_email_same": 25,
     "whois_phone": 25,
     "whois_street": 25,
@@ -83,6 +85,15 @@ INFRA_KINDS = {"redirect", "namespace", "namespace_mx", "namespace_www", "ns_set
 # similarity alone (same registrar and region, brand in the name, certificates
 # that have expired, SEC subsidiary names) stops at "needs review".
 CONTROL_KINDS = INFRA_KINDS | {"cert_org", "ct_org_current", "rdap_org", "whois_org", "whois_email"}
+# Mailboxes that belong to a function, not a person: a registration with one
+# at the seed's domain is the organization's own. Anything else at the seed's
+# domain may be an employee's or student's personal registration.
+ROLE_MAILBOX = re.compile(
+    r"^(?:[a-z0-9]*[._-])?(?:dns|dnsadmin|hostmaster|hostmasters|domain|domains|domainadmin|domainnames|"
+    r"domain-?admin|admin|administrator|webmaster|webadmin|web|it|itops|noc|netops|network|netadmin|sysadmin|"
+    r"legal|trademarks?|brand|brands|brandprotection|ip|intellectualproperty|registrar|registrations?|"
+    r"postmaster|abuse|security|infosec|info|contact|marketing|digital|internet|online|ecommerce|nic|"
+    r"tech|technical|support|helpdesk|corp|corporate|registrant)(?:[._-]?[a-z0-9]*)?$", re.I)
 
 # Evidence channels. Items in one channel come from one underlying fact (one
 # mail setup yields the tenant, the SPF include and the DMARC address; one
@@ -104,7 +115,8 @@ CHANNELS = {
                     "ct_org_acquired", "ct_org_acquired_historic"),
     "website": ("redirect", "csp_trust", "csp_trust_brand", "csp_trust_one", "analytics",
                 "seed_link", "seed_link_brand", "copyright_org"),
-    "registration": ("rdap_org", "whois_org", "whois_email", "whois_email_same", "whois_phone", "whois_street",
+    "registration": ("rdap_org", "whois_org", "whois_email", "whois_email_person", "whois_email_same", "whois_phone",
+                     "whois_street",
                      "registrar_region", "registrar_brand", "held_brand", "held", "held_brand_registrar", "brand_org",
                      "registrar_dns"),
     "name": ("brand_label", "subsidiary"),
@@ -653,7 +665,13 @@ class Scorer:
                 continue
             dom = registrable(e.split("@", 1)[1])
             if dom and dom != fp.domain and self._ours(dom, verified):
-                add("whois_email", Strength.STRONG, f"WHOIS {c['role']} contact email is at {dom}")
+                if ROLE_MAILBOX.match(e.split("@", 1)[0]):
+                    add("whois_email", Strength.STRONG, f"WHOIS {c['role']} contact email is at {dom}")
+                else:
+                    # A person's own mailbox: staff and students can register
+                    # domains of their own with their work or school address.
+                    add("whois_email_person", Strength.MEDIUM,
+                        f"WHOIS {c['role']} contact email is a person's mailbox at {dom}")
                 break
         owner_roles = ("registrant", "administrative")
         mine = [c for c in cr.contacts if c["role"] in owner_roles]

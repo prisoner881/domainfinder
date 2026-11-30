@@ -5,6 +5,22 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.9 — 2026-11-30
+
+Found by the research-based audit of sector 61 (on 1.9.3).
+
+### Fixed
+- **A person's mailbox at the seed is not the organization's registration.**
+  A registrant email at the seed's domain counted as control evidence
+  whoever it belonged to. Staff and students register domains of their own
+  with their work or school address: a university's former lab project, now
+  run by an independent foundation and registered by a researcher, was owned
+  on that alone. Only a role mailbox (`dnsadmin@`, `hostmaster@`,
+  `domains@`, `trademarks@`, `it@`, …) is now control evidence
+  (`whois_email`, strong, 50); a personal mailbox is medium
+  (`whois_email_person`, 25) and can lift a domain to *needs review*, or to
+  owned together with infrastructure evidence.
+
 ## 1.9.8 — 2026-11-30
 
 Found by the research-based audit of sectors 53–56 (on 1.9.3).
