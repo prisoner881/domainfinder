@@ -5,6 +5,26 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.6 — 2026-11-30
+
+Found by the research-based audit of sectors 23–52 (on 1.9.3).
+
+### Fixed
+- **Parking text on the organization's own infrastructure is not parking.**
+  A railroad's museum site, on its own nameservers, IP block and
+  certificate, matched the parking phrase "is available for purchase" and
+  was held at review (−50). Page text alone no longer marks a domain parked
+  when strong infrastructure evidence in two or more channels says the
+  organization runs it; parking nameservers and redirects still do.
+- **Shared networks:** DNS Made Easy (Tiggee) and Vercara/Neustar (UltraDNS,
+  DDoS protection) are shared hosting: an address there gave a homebuilder's
+  and an airline's domains "IP in the seed's netblock" credit.
+- **Registry-run zones `bank.in` and `fin.in` are public suffixes**: a bank's
+  India certificate for `<bank>.bank.in` made the registry's zone itself a
+  candidate.
+- **Imperva's own domains are never candidates** (they sit on every customer's
+  account certificate).
+
 ## 1.9.5 — 2026-11-30
 
 Found by the research-based audit of sector 31 (manufacturing, on 1.9.3).

@@ -103,3 +103,5 @@ clarity.ms
 sharepoint.com
 okta.com
 oktacdn.com
+imperva.com
+incapsula.com
