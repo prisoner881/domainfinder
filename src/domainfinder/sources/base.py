@@ -44,6 +44,8 @@ class SourceContext:
     # Candidate → registrable-domain sets of current CT certificates that also
     # cover the seed (filled by crtsh-san, read by the scorer).
     ct_cocerts: dict[str, list[list[str]]] = field(default_factory=dict)
+    # Addresses already given to a reverse-IP lookup (not asked twice).
+    reverse_ip_done: set[str] = field(default_factory=set)
     notes: list[str] = field(default_factory=list)
 
     @property

@@ -10,7 +10,7 @@ from .links import SeedLinkSource
 from .paid import DomainToolsSource, SecurityTrailsSource
 from .whoisxml import WhoisXmlSource
 from .wikidata import WikidataSource
-from .reverse_ns import HackerTargetSource, ViewDnsSource
+from .reverse_ns import HackerTargetReverseIpSource, HackerTargetSource, ViewDnsSource
 
 ALL_SOURCES: list[type[Source]] = [
     CrtshOrgSource,
@@ -21,6 +21,7 @@ ALL_SOURCES: list[type[Source]] = [
     EdgarSource,
     WikidataSource,
     HackerTargetSource,
+    HackerTargetReverseIpSource,
     ViewDnsSource,
     SecurityTrailsSource,
     WhoisXmlSource,
