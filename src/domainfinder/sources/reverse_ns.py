@@ -154,7 +154,11 @@ REVERSE_IP_MAX_ADDRESSES = 2
 
 
 def own_addresses(fp, limit: int = REVERSE_IP_MAX_ADDRESSES) -> list[str]:
-    """A domain's IPv4 addresses worth a reverse-IP lookup: not on a CDN."""
+    """A domain's IPv4 addresses worth a reverse-IP lookup: in a netblock
+    registered to an organization of its own, not to a CDN, cloud or hosting
+    provider (their addresses front unrelated customers and rotate). An
+    address whose netblock is unknown is not used."""
+    data = load_data()
     out = []
     for ip in fp.a:
         try:
@@ -162,7 +166,7 @@ def own_addresses(fp, limit: int = REVERSE_IP_MAX_ADDRESSES) -> list[str]:
         except ValueError:
             continue
         nb = next((n for n in fp.netblocks if n.cidr and _contains(n.cidr, addr)), None)
-        if nb and CDN_NETBLOCK.search(f"{nb.name} {nb.org}"):
+        if nb is None or CDN_NETBLOCK.search(f"{nb.name} {nb.org}") or data.is_shared_hosting_org(nb.org):
             continue
         out.append(ip)
     return out[:limit]
@@ -213,7 +217,8 @@ class HackerTargetReverseIpSource(Source):
     async def candidates(self, ctx: SourceContext) -> list[Candidate]:
         ips = own_addresses(ctx.seed)
         if not ips:
-            ctx.notes.append("hackertarget-ip: the seed's web addresses are on a CDN or unknown; reverse IP skipped")
+            ctx.notes.append("hackertarget-ip: the seed's web addresses are not in a network of its own "
+                             "(CDN, cloud, hosting or unknown); reverse IP skipped")
             return []
         ctx.reverse_ip_done.update(ips)
         doms = set(await reverse_ip(ctx.http, ips, ctx.notes))

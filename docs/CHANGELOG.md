@@ -5,6 +5,19 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.1 — 2026-11-29
+
+Found by the per-company audit of the validation run (sector 11, on 1.9.0).
+
+### Fixed
+- **Reverse IP only on the organization's own network.** 1.9.0 skipped
+  addresses in known CDN netblocks, but an address whose netblock was unknown
+  passed: a timber company's owned domains shared rotating CDN addresses,
+  and the lookup listed four unrelated sites (all rejected, but they cost
+  quota and clutter the report). An address is now used only when its
+  netblock is known and registered to an organization that is not a CDN,
+  cloud or hosting provider.
+
 ## 1.9.0 — 2026-11-29
 
 ### Added
