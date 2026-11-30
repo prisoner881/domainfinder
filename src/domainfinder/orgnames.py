@@ -11,6 +11,7 @@ LEGAL_SUFFIXES = {
     "pty", "pte", "oy", "oyj", "ab", "as", "asa", "aps", "kk", "kabushiki", "kaisha", "sl",
     "sro", "zoo", "sp", "ltda", "cv", "de", "the", "holdings", "holding", "group", "intl",
     "international", "pvt", "private", "se", "lda", "bhd", "sdn", "tbk",
+    "public",  # "public limited company", the long form of plc
 }
 
 

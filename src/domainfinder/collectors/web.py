@@ -40,7 +40,7 @@ def extract_canonical(html: str, base_url: str) -> str:
 NON_TEXT = re.compile(r"<(script|style|noscript|template|svg)\b.*?</\1\s*>|<!--.*?-->", re.I | re.S)
 ANY_TAG = re.compile(r"<[^>]+>")
 COPYRIGHT = re.compile(
-    r"(?:©|\(c\)|\bcopyright\b)\s*(?:©|\(c\))?\s*"
+    r"(?:©|\(c\)|\bcopyright\b)\s*(?:©|\(c\)|\bcopyright\b)?\s*(?:©|\(c\))?\s*"
     r"(?:(?:19|20)\d\d\s*(?:[-–—/]\s*(?:(?:19|20)\d\d|present)\s*)?[,.:]?\s*)*"
     r"(?:by\s+)?(?P<name>[^|•·\n]{2,120})", re.I)
 # Where a copyright notice's holder ends: the reservation clause, a separator,
