@@ -235,7 +235,7 @@ Each rule adds an evidence item with points (the weights are in `verify.py → W
 | Holding page + same brand-protection registrar and region (no brand, no past certificates) / + brand but another region | medium | 40 / 35 |
 | Same registrar **and** registrant region (brand-protection registrars only) | weak | 10 |
 | Same brand-protection registrar, registrant region not published on one side | weak | 5 |
-| In use on the managed DNS of the seed's own brand-protection registrar (client-only service: MarkMonitor, CSC, GoDaddy Corporate Domains) | medium | 25 |
+| In use on the managed DNS of the seed's own brand-protection registrar (client-only service: MarkMonitor, CSC, GoDaddy Corporate Domains), or parked on its holding infrastructure without the brand in the name | medium | 25 |
 | Registrant or certificate org starting with the brand ("Example, Inc.", "Example France"), or whose first words spell it in another order ("Monte Fresh Produce (HK) Ltd" for `freshmonte`): neither a match nor a conflict | weak | 10 |
 | Linked from the seed's homepage *and* carries the brand (athletics, campaign sites) | medium | 35 |
 | Its own homepage's copyright notice names the seed's organization (anyone can type a name into a footer, so this reaches *needs review* at most, never control) | medium | 40 |

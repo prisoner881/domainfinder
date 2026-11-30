@@ -492,6 +492,13 @@ class Scorer:
                          else "at the seed's brand-protection registrar")
                 add("held_brand_registrar", M, f"held/inactive {where}, brand name "
                     f"(registrant region {cr.region_key() or 'unknown'} ≠ {sr.region_key() or 'unknown'})")
+            elif same_registrar and brand_registrar:
+                # No brand in the name and no matching region, but parked on the
+                # holding infrastructure of the seed's own brand-protection
+                # registrar, which serves its corporate clients only: worth what
+                # the same registrar's live DNS is worth.
+                add("registrar_dns", M, f"held on the holding infrastructure of the seed's brand-protection "
+                    f"registrar ({sr.registrar}), a service for its corporate clients only")
             else:
                 add("held_other", I, "registrar holding page", 0)
         elif (fp.ns and all(self.data.is_holding_ns(h) for h in fp.ns) and holder

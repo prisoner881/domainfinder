@@ -5,6 +5,20 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.2 — 2026-11-29
+
+Found by the per-company audit of the validation run (sector 21, on 1.9.1).
+
+### Fixed
+- **Held at the seed's own brand-protection registrar, without the brand.**
+  1.8.3 recognized CSC's holding page, so a domain parked there counted as
+  held rather than in use on CSC's client-only DNS. Held domains only earned
+  registration credit with the brand in the name or a matching registrant
+  region; an internal-looking name with an unpublished region got nothing,
+  and an energy company's domain with a current certificate in its name fell
+  from owned to review. It now gets the credit the registrar's live DNS gets
+  (`registrar_dns`, medium, 25).
+
 ## 1.9.1 — 2026-11-29
 
 Found by the per-company audit of the validation run (sector 11, on 1.9.0).
