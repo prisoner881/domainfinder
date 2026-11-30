@@ -5,6 +5,28 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.8 — 2026-11-30
+
+Found by the research-based audit of sectors 53–56 (on 1.9.3).
+
+### Fixed
+- **Former legal names are not the organization's names.** GLEIF lists a
+  company's previous legal names among its "other names", and those counted
+  as the organization's. A defense contractor that renamed itself and spun
+  off a new company under its old name had the spun-off company's main
+  domain and project sites owned. Names GLEIF types `PREVIOUS_LEGAL_NAME`
+  are now left out (trading names and transliterations still count).
+- **Managed WordPress hosts are shared hosting** (Pressable, Automattic,
+  WP Engine, Kinsta). A holding company's site on Pressable made nine of the
+  host's unrelated customers owned through "IP in the seed's netblock" plus
+  the host's shared certificate; the certificate alone now leaves them at
+  *needs review* at most.
+- **1.9.7's circular-footer rule was too broad.** It also dropped the footer
+  on a domain guessed from a subsidiary name that shares the seed's mail
+  tenant, and an acquired brand's main domain fell from owned to review. The
+  footer is now ignored only when the domain has no control evidence of its
+  own.
+
 ## 1.9.7 — 2026-11-30
 
 Found by the per-company audit of the validation run (on 1.9.6).

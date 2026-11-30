@@ -538,7 +538,11 @@ class Scorer:
                 add("seed_link_brand", M, cand.sources["seed-links"] + " and carries the brand")
             else:
                 add("seed_link", W, cand.sources["seed-links"])
-        holder = self._copyright_holder(fp)
+        # With control evidence of its own (a shared mail tenant, the seed's
+        # DNS), a footer naming the subsidiary the domain was guessed from is
+        # a real second kind of evidence, not the name counted twice.
+        has_control = any(e.kind in CONTROL_KINDS and e.points > 0 for e in ev)
+        holder = self._copyright_holder(fp, allow_guessed=has_control)
         if holder:
             # Anyone can type a name into a footer (a reseller, a fan site), so
             # this asks for a human look; it is not control evidence.
@@ -681,12 +685,12 @@ class Scorer:
         labels = {b.replace("-", "") for b in self.seed.brand_labels}  # zyntara-data → zyntaradata
         return bool(toks) and any(len(b) >= 3 and b in heads for b in labels)
 
-    def _copyright_holder(self, fp: Fingerprint) -> str:
+    def _copyright_holder(self, fp: Fingerprint, allow_guessed: bool = False) -> str:
         """The seed's organization, as named in the candidate's own page's
         copyright notice (not a redirect target's page)."""
         if not own_page(fp.web, fp.domain):
             return ""
-        guessed_from = self.subs.get(fp.domain, "")
+        guessed_from = "" if allow_guessed else self.subs.get(fp.domain, "")
         for name in fp.web.copyright_orgs:
             if not is_meaningful(name) or not any_match(name, self.seed.org_names):
                 continue
