@@ -5,6 +5,9 @@
 # registrar's name): where a registry publishes no registration data, a
 # domain parked on this infrastructure is at that registrar.
 ip:15.197.70.98 markmonitor
+ip:165.160.13.20 csc
+ip:165.160.15.20 csc
 ns:markmonitor.com markmonitor
 ns:markmonitor.zone markmonitor
 ns:cscdns.net csc
+ns:gcd-dns.com godaddy

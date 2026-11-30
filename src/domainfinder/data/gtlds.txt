@@ -36,3 +36,4 @@ live
 news
 blog
 page
+asia
