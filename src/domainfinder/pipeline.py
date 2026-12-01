@@ -412,6 +412,7 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
 
     stage, stage_total = "verifying candidates", len(cands)
     items = list(await asyncio.gather(*(fp_one(c) for c in cands)))
+    await fill_netblocks([fp for fp, _ in items], collectors)
     scoring_orgs = list(org_names)
     from .orgnames import any_match, normalize
 
@@ -566,6 +567,33 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
                 "ultimate_parent": fam.ultimate_parent.to_dict() if fam.ultimate_parent else None}
                if fam else None),
     )
+
+
+async def fill_netblocks(fps: list[Fingerprint], collectors, max_ips: int | None = None) -> int:
+    """Addresses whose network lookup failed during fingerprinting (a
+    registry rate-limiting a burst of lookups) get their netblock now: from
+    the networks learned since (no request), else from one more lookup. A
+    domain whose lookup failed while its siblings' succeeded otherwise lost
+    "IP in the organization's network" by the order lookups happened to run.
+    Returns how many netblocks were added."""
+    rdap = collectors.rdap
+    max_ips = max_ips or getattr(collectors, "max_ips", 3)
+    added = 0
+    for fp in fps:
+        have = {(nb.handle, nb.start) for nb in fp.netblocks}
+        for ip in fp.a[:max_ips]:
+            if any(nb.contains(ip) for nb in fp.netblocks):
+                continue
+            try:
+                nb = rdap._known_net(ip) or await rdap.ip(ip)
+            except Exception as e:  # noqa: BLE001 - a lookup problem keeps what we had
+                log.debug("netblock retry for %s failed: %s", ip, e)
+                continue
+            if nb and (nb.handle, nb.start) not in have:
+                have.add((nb.handle, nb.start))
+                fp.netblocks.append(nb)
+                added += 1
+    return added
 
 
 def ns_partial(ns: list[str], seed_ns: list[str], seed_delegation: list[str] = ()) -> bool:
