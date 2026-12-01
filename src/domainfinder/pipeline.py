@@ -454,6 +454,7 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
     scorer.core_orgs = list(org_names)
     scorer.anchors = [fp for fp, _ in items if fp.domain in attested_set and fp.registered is not False]
     results = score_all(scorer, items)
+    results = await complete_delegations(collectors, scorer, items, results, tick)
     results = await complete_registrars(collectors, scorer, items, results, tick)
     verified_count = len(cands)
 
@@ -544,6 +545,7 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
             verified_count += len(picked)
     if second or scorer.ct:
         results = score_all(scorer, items)
+        results = await complete_delegations(collectors, scorer, items, results, tick)
         results = await complete_registrars(collectors, scorer, items, results, tick)
     if ns_stats["checked"]:
         ctx.notes.append(f"dns: {ns_stats['checked']} nameserver set(s) only partly matching the seed's re-read from "
@@ -673,6 +675,56 @@ def needs_registrar(r: Result) -> bool:
     if r.status == "held/inactive":
         return True
     return any(e.points > 0 and channel_of(e.kind) not in ("name", "corroboration") for e in r.evidence)
+
+
+def needs_delegation(r: Result) -> bool:
+    """Could the registry's NS delegation change this result? Only for a
+    domain not already owned, with some positive evidence (its name at
+    least), and not already shown on the seed's nameservers."""
+    if r.classification is Classification.OWNED:
+        return False
+    if any(e.kind == "namespace" for e in r.evidence):
+        return False
+    return any(e.points > 0 for e in r.evidence)
+
+
+async def complete_delegations(collectors, scorer, items, results, tick=None, limit: int = 20):
+    """Read the registry's delegation for candidates it could change, and
+    score again if any differs from the NS set already held.
+
+    A recursive resolver returns either the registry's delegation or the
+    zone's own NS set, depending on what it has cached; the two differ when
+    a zone served by the seed's nameservers lists a CDN's servers inside it.
+    Knowing both sides makes the result independent of which one was seen."""
+    deleg = getattr(collectors.resolver, "delegation_ns", None)
+    if deleg is None:
+        return results
+    by_domain = {fp.domain: fp for fp, _ in items}
+    todo = [by_domain[r.domain] for r in results
+            if r.domain in by_domain and needs_delegation(r)
+            and by_domain[r.domain].ns and not by_domain[r.domain].delegation_ns]
+    todo = [fp for fp in todo if suffix(fp.domain) and suffix(fp.domain) != fp.domain]
+    if not todo:
+        return results
+    if tick:
+        tick("registry delegations", 0, len(todo))
+    sem = asyncio.Semaphore(limit)
+    changed = 0
+
+    async def one(fp: Fingerprint) -> None:
+        nonlocal changed
+        async with sem:
+            try:
+                ans = await deleg(fp.domain, suffix(fp.domain))
+            except Exception as e:  # a second opinion never breaks the run
+                log.debug("delegation NS for %s failed: %s", fp.domain, e)
+                return
+        if ans.status == "ok" and ans.records and set(ans.records) != set(fp.ns):
+            fp.delegation_ns = sorted(set(ans.records))
+            changed += 1
+
+    await asyncio.gather(*(one(fp) for fp in todo))
+    return score_all(scorer, items) if changed else results
 
 
 async def complete_registrars(collectors, scorer, items, results, tick=None):
