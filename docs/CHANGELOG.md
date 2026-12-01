@@ -5,6 +5,24 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.15 — 2026-12-01
+
+Found by the research-based audit of sector 42 (on 1.9.14).
+
+### Fixed
+- **A customer's network inside a carrier's block is no longer hidden by
+  the block.** Address lookups reused any network already learned that
+  contained the address. When a carrier's whole block (AT&T's
+  12.0.0.0/8) had been learned first from an unrelated address, a
+  distributor's addresses in its own reassigned /25 inside it were answered
+  with the carrier's block, and its brand domains lost "IP in the
+  organization's network" (owned 72 → 68, a dozen more to rejected),
+  depending only on which address happened to be looked up first. Learned
+  networks larger than a /16 are now reused only when a CDN, cloud or
+  hosting provider runs them; otherwise the registry is asked, and the most
+  specific learned network wins. Addresses still without a network after
+  fingerprinting also get one more try.
+
 ## 1.9.14 — 2026-12-01
 
 Found by the research-based audit of sectors 48–92 (on 1.9.13).

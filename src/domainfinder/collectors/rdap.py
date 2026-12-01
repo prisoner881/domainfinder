@@ -298,6 +298,23 @@ def _rate_limited(r) -> bool:
     return isinstance(d, dict) and str(d.get("errorCode", "")) == "429"
 
 
+_MAX_REUSE = {False: 1 << 16, True: 1 << 96}  # addresses: a /16 in IPv4, a /32 in IPv6
+
+
+def _hosting_net(n: Netblock) -> bool:
+    from ..data import load as load_data
+    from ..sources.reverse_ns import CDN_NETBLOCK
+    return load_data().is_shared_hosting_net(n) or bool(CDN_NETBLOCK.search(f"{n.name} {n.org}"))
+
+
+def _net_size(n: Netblock) -> int | None:
+    import ipaddress
+    try:
+        return int(ipaddress.ip_address(n.end)) - int(ipaddress.ip_address(n.start)) + 1
+    except ValueError:
+        return None
+
+
 class RdapClient:
     """RDAP lookups: the registry's record, then (for registrant details and
     contacts) the registrar's.
@@ -500,10 +517,25 @@ class RdapClient:
         return (info.registrant_org, info.registrant_region, len(info.contacts)) != before
 
     def _known_net(self, ip: str) -> Netblock | None:
+        """The most specific network already learned that contains `ip`.
+        Large blocks (bigger than a /16, or a /32 in IPv6) are not reused
+        unless a CDN, cloud or hosting provider runs them: a carrier's /8
+        holds many smaller customer reassignments (a distributor's /25 inside
+        AT&T's 12.0.0.0/8), and answering from the parent made the result
+        depend on which address was looked up first. A provider's block is
+        shared hosting whatever lies inside it, so reusing it costs nothing."""
+        best, best_size = None, None
         for n in self._nets:
-            if n.contains(ip):
-                return n
-        return None
+            if not n.contains(ip):
+                continue
+            size = _net_size(n)
+            if size is None:
+                continue
+            if size > _MAX_REUSE[":" in ip] and not _hosting_net(n):
+                continue
+            if best is None or size < best_size:
+                best, best_size = n, size
+        return best
 
     async def ip(self, ip: str) -> Netblock | None:
         hit = self._known_net(ip)

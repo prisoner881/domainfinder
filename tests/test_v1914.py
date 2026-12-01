@@ -186,3 +186,4 @@ def test_other_countries_government_suffixes():
     assert foreign_government_suffix("x.gov.au", "y.gov.au") == ""
     assert foreign_government_suffix("zdp.com.au", "zdp.com") == ""
     assert foreign_government_suffix("zdp.bank.in", "zdp.com") == ""
+
