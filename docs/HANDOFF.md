@@ -1,0 +1,448 @@
+# domainfinder: project handoff
+
+As of 2026-12-01 (release 1.9.14). This document is for whoever picks up
+development next: a new Claude Code session, a cloud session or a person. Read
+it once in full, then use it as a reference alongside [README.md](README.md)
+(behavior) and [CHANGELOG.md](CHANGELOG.md) (every change).
+
+The repository is public, so this copy names no analyzed companies and no
+personal details; examples use generic descriptions. A fuller private copy,
+with the validation corpus and per-company notes, is kept outside the
+repository on the maintainer's machine.
+
+---
+
+## 1. At a glance
+
+| | |
+|---|---|
+| What | **domainfinder**: a Python CLI. Give it one root domain, and it lists the other domains the same organization owns or operates, each with a score and its evidence. |
+| Repository | `prisoner881/domainfinder`, public, MIT license. Changes go straight to `main`. |
+| Released version | 1.9.14 |
+| Language / deps | Python ≥ 3.11: httpx, dnspython, tldextract, cryptography, rich, python-dotenv, idna, psycopg (crt.sh's public database). Dev: pytest, respx. |
+| Size | About 7,600 lines in `src/`; about 400 offline tests |
+| Current activity | A validation run of about 100 companies across all 20 NAICS sectors, audited against researched ground truth (section 7) |
+
+---
+
+## 2. Project rules and policies
+
+### Product principles
+- **Precision first, and conservative.** "Owned" output is consumed
+  automatically and must be near-certain. Never trade false positives for
+  recall. "Needs review" is never counted as owned.
+- **No static company lists, and never guess organization names.** Small lists
+  of infrastructure providers (registrars, DNS hosts, privacy proxies, shared
+  hosting, parking services, certificate placeholders) are fine, and live in
+  `src/domainfinder/data/*.txt`.
+- **No company-specific tuning.** Every fix is a general rule, measured across
+  the whole validation corpus for side effects before release. A fix that helps
+  one company but costs others genuine domains is rejected.
+- **"Operated by the organization" counts as owned.** For example, building
+  sites a real-estate services firm runs for its clients, practice and
+  franchise sites a distributor runs, or a hotel brand's site run by its hotel
+  group.
+- **Divested or spun-off businesses' domains stay owned while the seller still
+  controls them** through live shared infrastructure (registration, mail
+  tenant, DNS, certificates, IP space, CDN). Deliberate, and documented under
+  Known limitations.
+- **No acquisition-filing-based discovery.** Newly acquired companies appear
+  only once infrastructure links them. Deliberate, and documented.
+- **GLEIF:** the corporate family only goes *down* from the seed's
+  organization. If that organization is itself a subsidiary, the report says
+  so loudly (banner, CSV column, JSON field) and names the parent. If the
+  seed's domain is named after the parent, the parent is the seed's
+  organization.
+- **Attested domains** (`--attested`, `--attested-domain`: domains the
+  organization itself vouches for) are owned at 100, with warnings. Discovery
+  does not expand from them, because they may number in the thousands.
+- **Approved features:** homepage copyright footer (1.8.0) and reverse-IP
+  source (1.9.0).
+- **Rejected features:** crawling site pages beyond the homepage (the tool is
+  not a page crawler), and paid API keys (free-quota misses are accepted).
+- **Rejected design** (built and reverted): "subsidiary names match only
+  equal-or-more-specific names".
+
+### Engineering conventions
+- **Versioning:** bug fixes bump the last number (1.9.x); significant features
+  bump the middle one. The version lives in `src/domainfinder/__init__.py`,
+  and `tests/test_cli.py` asserts it.
+- **Every code change** updates `docs/CHANGELOG.md` and the README where
+  behavior changes, and adds tests in `tests/test_v<version>.py`
+  (`test_v1914.py` for 1.9.14).
+- **No real company names in the repository** (docs, code, tests, commit
+  messages). Use the fictional "Zyntara Data Processing, Inc." / `zdp.com`
+  and generic descriptions ("a payments processor"). Infrastructure providers
+  may be named (MarkMonitor, CSC, Cloudflare, Akamai, Proofpoint, crt.sh,
+  GLEIF, SEC EDGAR, WhoisXML, HackerTarget, ...).
+- **Any release restarts the entire validation run,** so bundle fixes.
+- **Privacy:** never put the maintainer's name or email in requests to outside
+  services. The User-Agent is the generic
+  `domainfinder/<version> (passive domain-ownership research)`. API keys never
+  appear in logs or error messages.
+
+---
+
+## 3. What the tool does
+
+```
+seed domain
+  └─ 1. fingerprint the seed (DNS, RDAP/WHOIS, IP networks, homepage, TLS)
+  └─ organization names: --org, live certificate O=, registrant, CT certificates
+       (own site, or subdomains whose O= fits the brand), homepage copyright,
+       netblock owner; then GLEIF family and SEC Exhibit 21 subsidiaries
+  └─ 2. candidate sources (crt.sh org/SAN, TLD sweeps, seed links, EDGAR,
+       Wikidata, reverse NS, reverse IP, optional paid sources)
+  └─ fingerprint every candidate (up to --max-candidates, default 3000)
+  └─ 3. score: evidence → channels → gates → owned / review / rejected
+  └─ second pass from owned/review domains: CSP, certificate SANs,
+       redirect targets, acquisition CT search, then re-score to a fixpoint
+  └─ report: rich table, CSV, JSON; notes; warnings (root check, parent)
+```
+
+### Module map (`src/domainfinder/`)
+
+| Module | Role |
+|---|---|
+| `cli.py` | Arguments, banner, output, exit codes (3 = root-domain warning) |
+| `pipeline.py` | Runs everything: seed, organization names, GLEIF, sources, fingerprinting, scoring, second pass, notes |
+| `fingerprint.py` | Per-domain fingerprint; the RDAP, IP, web and TLS parts fail independently |
+| `verify.py` | **Scoring**: WEIGHTS, CHANNELS, Scorer, classification gates, fixpoint `score_all` |
+| `models.py` | Fingerprint, Evidence, Result, Classification, RdapInfo, CertInfo, WebInfo, Netblock |
+| `orgnames.py` | Name normalization, `same_org` / `any_match`, `brand_fit` / `org_fits_brand`, placeholder names |
+| `rootcheck.py` | Is the supplied domain the organization's real root (parked, held, redirecting)? |
+| `report.py` | Table, CSV, JSON, banners |
+| `dns.py` | System resolver with DNS-over-HTTPS fallback; answers cached for the record's TTL |
+| `http.py` | httpx client: per-host rate limits, retries, cache, stale fallback, safe redirect handling |
+| `cache.py` | SQLite cache (WAL, zlib); 30-day lifetime with per-source minimums |
+| `domains.py` | Registrable domains (tldextract), IDN, safe URL parsing (`url_host`, `join_url`) |
+| `contacts.py`, `config.py`, `candidates_io.py` | E-mail and redaction helpers; settings from `.env`; `--import` / `--attested` files |
+| `collectors/rdap.py` | RDAP registry → registrar, deferred registrar lookups, 429 back-off stored in the cache, WHOIS fallback, IP networks |
+| `collectors/whois.py` | Port-43 WHOIS (registry → registrar), ICANN-format parsing |
+| `collectors/gleif.py` | GLEIF entity (exact name match), family, parent preference |
+| `collectors/web.py`, `tls.py`, `dnsinfo.py` | Homepage (links, canonical, CSP, analytics, copyright); live certificate; DNS records |
+| `sources/*.py` | Candidate sources (below) |
+| `data/*.txt` | Provider lists: brand-protection registrars, registrar families, holding pages, parking, privacy proxies, shared DNS/hosting/mail/SPF, selectable DNS, ccTLD and gTLD lists, common third parties |
+
+### Candidate sources
+
+| Source | Default | What it finds |
+|---|---|---|
+| `crtsh-org` | on | Certificates whose `O=` is the organization (crt.sh database first, web API fallback) |
+| `crtsh-san` | on | Other domains in the SANs of the seed's certificates |
+| `cctld`, `gtld` | on | The brand label on about 80 ccTLDs and 35 gTLDs (NS/SOA check first; DNS errors retried) |
+| `seed-links` | on | Domains linked from the seed's homepage, CSP and live certificate |
+| `csp`, `cert-san`, `redirect-target`, `acq-ct` | on | Second pass from owned/review domains |
+| `edgar` | on | SEC Exhibit 21 subsidiaries; their names also count as the organization's |
+| `wikidata` | on | Subsidiaries' official websites |
+| `hackertarget` | on | Reverse NS; capped lists merged and DNS-checked |
+| `hackertarget-ip` | on | Reverse IP, only on the organization's own networks |
+| `viewdns`, `whoisxml`, `securitytrails`, `domaintools` | key needed | Optional; the last two are stubs |
+
+### Scoring (details in README "Scoring" and "Evidence channels")
+- **Weighted evidence kinds** (`verify.WEIGHTS`), each with a strength. For
+  example:
+  - redirect to the seed 60; RDAP registrant is the organization 60;
+  - certificate link 55;
+  - same NS set / netblock / mail tenant / verification token / certificate
+    `O=` 50;
+  - current CT certificate 45;
+  - SOA contact 25; `registrar_dns` 25; brand in the name 5;
+  - negatives: different-organization registrant −40, different-organization
+    certificate −20, parked −50.
+- **Channels:** delegation, zone, mail, hosting, token, certificate, website,
+  registration, name.
+  - Within a channel, the second item counts 50% and the rest 25%.
+  - Agreement across channels earns +5 per extra channel, up to +15.
+- **Thresholds:** owned ≥ 70, review ≥ 40.
+- **Gates:**
+  - **Control evidence required for owned:** infrastructure, a certificate in
+    the organization's name, a registrant match, or a role mailbox at the seed
+    in the registration.
+  - **Another organization named:** stays in review unless two strong
+    infrastructure channels match.
+  - **Redirect only:** a redirect plus name evidence is review.
+  - **Operated for a client:** a client's domain carrying the seed's
+    certificate is review.
+  - **Held domains:** a holding page address, or holding nameservers with
+    nothing published, counts as held.
+
+### Running it
+
+```bash
+source start-venv.sh                             # creates .venv on first use
+domainfinder example.com                         # table
+domainfinder example.com -v -o out.csv           # plus rejected and notes; CSV or .json
+domainfinder example.com --org "Example, Inc."   # supply the organization name
+domainfinder --list-sources
+```
+
+- **Useful flags:** `--attested`, `--attested-domain`, `--import`,
+  `--candidate`, `--brand`, `--all-tlds`, `--max-candidates`, `--no-gleif`,
+  `--no-whois`, `--no-tls`, `--no-csp`, `--no-crtsh-db`, `--no-cache`,
+  `--cache-ttl HOURS`, `--dns auto|system|doh`, `--debug`.
+- **Configuration:** `.env` (see `.env.example`). An old `.env` with
+  `DOMAINFINDER_CACHE_TTL_HOURS=24` overrides the 30-day default.
+
+### Cache and rate limits
+- **File:** `domainfinder-cache.sqlite` in the working directory; it grows to
+  hundreds of MB over a large corpus.
+- **Lifetimes:** non-DNS answers are reused for 30 days; DNS follows each
+  record's TTL.
+- **Validated before caching:** error bodies are never stored.
+- **Stale fallback:** when a lookup fails, an answer up to 30 days old is used
+  instead.
+- **Registrar RDAP 429s** set a per-host back-off stored in the cache.
+  - Lookups then use the WHOIS fallback.
+  - Some registrar groups block an address for 24 hours and appear to share
+    one limit across their brands. Others block for about an hour.
+  - A flood of unrelated candidates trips many registrars at once (section 11).
+
+---
+
+## 4. Development workflow
+
+- **Real runs need an unfiltered network:** genuine TLS certificates, and
+  outbound ports 43 (WHOIS) and 5432 (crt.sh's database).
+  - Cloud sandboxes that re-sign TLS certificates through an egress proxy
+    produce wrong certificate evidence and can't do WHOIS. Use them for code
+    changes only.
+- **The maintainer's machine** runs the validation corpus. Development happens
+  in a separate git worktree (`.worktrees/dev`, branch `dev`), so a running
+  batch keeps using the installed release.
+  - A small local release script commits, fast-forwards `main` from `dev`,
+    pushes, reinstalls, and restarts the run.
+  - Commits pushed to `main` from elsewhere must be synced into `dev` first.
+- **Tests:** `python -m pytest -q`. Offline: a conftest blocks network access,
+  and HTTP is mocked with respx.
+- **Lint:** `ruff check`. The codebase has some pre-existing warnings, so only
+  avoid adding new ones.
+- **Before releasing a rule change,** measure it across the whole corpus's
+  latest results for side effects. The maintainer keeps corpus scanners for
+  this locally.
+
+---
+
+## 5. Operations: validation batches
+
+- **Corpus and runner:** a local, git-excluded script lists the corpus (20
+  NAICS sectors, about 5 seeds each) and runs it.
+- **Output:** `naics-results/v<version>/<NN_sector>/<domain>.csv` and `.log`,
+  plus one archive per sector.
+  - Folders are named by version, so results never mix versions.
+  - Seeds that already have results are skipped, so runs resume.
+- **Run batches detached** (`setsid nohup … &`) and follow the runner's log.
+  Never press Ctrl-C in the terminal that started a batch.
+- **Per-seed logs stay empty until the run ends.** A traceback usually means one
+  candidate failed, not that the run stopped.
+- **To see what a slow run is doing,** read the cache's newest keys
+  (read-only):
+
+```bash
+python - <<'EOF'
+import sqlite3, time
+db = sqlite3.connect("file:domainfinder-cache.sqlite?mode=ro", uri=True); now = time.time()
+for k, t in db.execute("select k, t from kv order by t desc limit 25"): print(int(now - t), k[:150])
+EOF
+```
+
+---
+
+## 6. Version history (summary; details in CHANGELOG.md)
+
+### Before the validation run (1.0–1.7.0)
+- **1.3:** WHOIS contacts.
+- **1.4:** evidence channels; acquisition CT weighting; certificate hops only
+  from owned domains; redirect-only rule.
+- **1.5.0:** SQLite cache.
+- **1.5.1:** operated-for-client rule.
+- **1.5.2:** max candidates 3000.
+- **1.6.0:** registrar RDAP back-off and WHOIS fallback.
+- **1.7.0:** GLEIF family and parent warning.
+
+### During the validation run (2026-11-29 → 12-01)
+- **1.7.1:** malformed URLs no longer discard a fingerprint.
+- **1.7.2 / 1.7.4:** a service provider's subdomain certificate never names the
+  seed's organization; subdomain `O=` counts only when it fits the brand.
+- **1.7.3:** 30-day cache; DNS follows the record TTL.
+- **1.7.4:**
+  - Live domains on brand-registrar DNS are not "held"; `registrar_dns`
+    evidence added.
+  - Placeholder `O=` values are ignored.
+  - A privacy proxy is named in the header.
+  - The GLEIF parent is preferred when the domain is named after it.
+- **1.7.5–1.7.6:** regional sibling registrants; WHOIS proxy names; a
+  same-named GLEIF parent; more proxies.
+- **1.8.0:** organization from the homepage copyright notice; copyright
+  evidence on candidates.
+- **1.8.1–1.8.3:** table-less Exhibit 21 documents; "Privacy Customer"
+  registrants; capped reverse-NS lists merged and checked; more client-DNS and
+  holding infrastructure; `.eu` / `.asia`.
+- **1.9.0–1.9.1:** reverse-IP candidates, on the organization's own networks
+  only.
+- **1.9.2–1.9.4:** held-domain registrar credit; hyphenated labels; pooled NS
+  sets filtered by zone administrator; GLEIF parent by current legal name;
+  two-letter initials; "plc"; the `.ai` expiry auction counts as for sale.
+- **1.9.5–1.9.8:**
+  - The seed's own nameservers are never shared.
+  - HTML entities decoded.
+  - Exhibit 21 names count as the organization's.
+  - `localhost` MX placeholders.
+  - Parking text on the organization's own infrastructure ignored.
+  - More shared DNS and hosting providers.
+  - TLD-sweep DNS errors retried.
+  - Former legal names are not the organization's.
+- **1.9.9–1.9.12:**
+  - Only a role mailbox at the seed is control evidence; a person's mailbox is
+    medium.
+  - Prefixed role mailboxes.
+  - Registry versus zone NS re-reads.
+  - Staff mailboxes with the seed's phone and street.
+  - WHOIS fills a blank RDAP organization.
+  - Registrar holding names are proxies.
+  - Subsidiary-name-only matches are not control.
+  - Brand-named registrants with a suffix word.
+- **1.9.13:** reverse-NS DNS checks retry; a brand-protection provider's
+  regional entities are one registrar.
+- **1.9.14:**
+  - Own-network nameservers.
+  - Former names are neutral.
+  - Old-name networks are medium evidence.
+  - Exact name deduplication.
+  - Parenthesized names are split.
+  - GLEIF legal-form and country checks.
+  - Shared hosting recognized by network name.
+  - Government agency and suffix rules.
+
+---
+
+## 7. The validation run
+
+### Method
+1. Five companies per NAICS sector, one batch per sector, all 20 sectors.
+   The companies are well-known, of mixed size and structure (many
+   acquisitions, spin-offs and renames, conglomerates, rental brands,
+   professional networks, universities, US federal agencies).
+2. After each batch, audit every company against its **real, publicly known
+   domain footprint**, researched from company sites, annual-report subsidiary
+   lists, press releases and encyclopedias. Auditing means research, not just
+   reading scores.
+3. Fix errors and needed enhancements as general rules, with docs, CHANGELOG
+   and tests.
+4. Re-run everything on the latest version, and loop until all batches have
+   run on the latest version and match their real footprints as closely as
+   possible without side effects.
+
+### Status (2026-12-01)
+- **1.9.13:** a full run of all 20 sectors was completed and audited.
+- **1.9.14:** the full run restarted.
+  - The first six sectors are done and audited. They match 1.9.13 and the
+    research, apart from one real-world data change and one network-lookup bug
+    (below).
+  - The remaining sectors were in progress.
+- **Results are precise:** audited companies show no false positives among
+  owned results.
+- **Remaining misses are mostly discovery limits:**
+  - domains nothing public links to the organization;
+  - free reverse-NS quota;
+  - organizations that publish no name anywhere (`--org` is the remedy).
+
+### Known accepted gaps (general patterns)
+- **A divested subsidiary's registrations still in the seller's former name**
+  stay owned. The rule that would drop them cost other companies many genuine
+  domains, so it was rejected.
+- **A parent that shares IT with its subsidiary** can surface parent domains
+  under the subsidiary.
+- **Hotel and timeshare brands on a group's shared infrastructure** are owned
+  under the shared-infrastructure policy. Debatable.
+- **Occasional run-to-run flakes:** a double DNS failure, an intermittent
+  same-NS-set miss, quota-limited reverse NS.
+
+### Open question for the maintainer
+- **Non-consolidated joint ventures** whose sites still use a certificate in the
+  parent brand's own name come out owned. Should certificate control decide, or
+  business ownership?
+
+---
+
+## 8. Open work
+
+### Unreleased fix (1.9.15, in development)
+- **Bug:** IP-network lookups reused the *first* cached network containing an
+  address, not the most specific one. When a carrier's large block (a /8) had
+  been learned first, a company's own reassigned small block inside it was
+  answered with the carrier's. The company's domains then lost "IP in the
+  organization's network" depending only on lookup order.
+- **Fix:**
+  - The most specific learned network wins.
+  - Networks larger than a /16 (IPv6 /32) are reused only when a CDN, cloud or
+    hosting provider runs them.
+  - Addresses still without a network after fingerprinting get one more try.
+- **Files:** `collectors/rdap.py`, `pipeline.py`, tests and CHANGELOG.
+- **Before release:** a trial on the affected companies, and a check on the
+  number of extra registry lookups.
+
+### Backlog (design first, not built)
+- **DMARC reporting mailbox:** a per-account DMARC `rua` mailbox as strong
+  evidence.
+- **"Nameservers under the seed":** registry delegation versus zone NS.
+- **Managed DNS pool plus the seed's zone administrator** as a stronger
+  combined signal.
+- **Certificates issued by a hosting or CMS provider** shouldn't count as
+  "another organization". This must not hide that provider's own name when it
+  is the seed.
+- **The client-site rule** versus local-only ccTLD registrars, and versus
+  companies using two brand-protection registrars.
+- **Organization discovery for nameless seeds** (Wikidata / EDGAR by website).
+- **A near-miss NS re-check** in same-NS-set.
+- **The parent-shares-IT gap,** and the joint-venture question above.
+- **Count the seed's SOA contact** toward the two-infrastructure override for
+  different-organization registrants.
+
+---
+
+## 9. Environment notes
+
+- **Claude Code on Ubuntu:** install with the native installer
+  (`curl -fsSL https://claude.ai/install.sh | bash`). Ubuntu's snap build of
+  curl can't write to hidden folders and breaks it; use the apt package.
+- **Driving a local session from the browser:** run
+  `claude remote-control --name domainfinder` in the project folder with the
+  venv active. Keep that terminal open and the machine on.
+- **Cloud sessions:** use them for code work and research only, never for runs
+  that depend on certificates or WHOIS (section 4).
+
+## 10. Where things are
+
+| | |
+|---|---|
+| Behavior, scoring, sources, cache, limitations | [README.md](README.md) |
+| Every change, newest first | [CHANGELOG.md](CHANGELOG.md) |
+| Provider lists | `src/domainfinder/data/*.txt` |
+| Tests | `tests/test_*.py` (one file per version since 1.3) |
+| Venv helper | `start-venv.sh` (`source` it) |
+| Validation corpus, results, ground truth, local tooling | The maintainer's machine, outside git |
+
+## 11. Lessons and pitfalls
+- **A quiet log is not a hang.** Check the process and the cache's newest keys.
+- **Every organization name drives discovery,** so a wrong one floods
+  candidates and trips registrar rate limits. Guard every source of names:
+  - a marketing platform's certificates on a company's subdomains;
+  - placeholders;
+  - proxies;
+  - former names;
+  - a government agency's parent department.
+- **Registrar rate limits are per IP and can last a day.**
+- **Fix rules, not companies.** Measure each rule across the whole corpus;
+  several plausible fixes were reverted after costing other companies genuine
+  domains.
+- **Real-world changes can look like regressions** (a company moving its
+  redirects to a traffic manager). Check the live data before "fixing" it.
+- **Results that depend on lookup order are bugs,** even when they only show up
+  intermittently.
+
+## 12. Next steps
+1. Release 1.9.15 after its trial, then restart and re-audit the full run.
+2. Answer the joint-venture question; implement it as a general rule if needed.
+3. Work the backlog: design first, measured across the corpus, bundled to
+   limit restarts.
