@@ -237,6 +237,7 @@ class Resolver:
         servers = await self.query(parent, "NS")
         want = dns.name.from_text(domain)
         last = "no parent nameserver answered"
+        answered = False
         for host in servers.records[:max_servers]:
             addrs = await self.query(host, "A")
             for ip in [r for r in addrs.records if r.count(".") == 3][:1]:
@@ -247,6 +248,7 @@ class Resolver:
                 except (dns.exception.DNSException, OSError, ValueError) as e:
                     last = f"{host}: {type(e).__name__}"
                     continue
+                answered = True
                 if resp.rcode() != dns.rcode.NOERROR:
                     last = f"{host}: {dns.rcode.to_text(resp.rcode())}"
                     continue
@@ -259,7 +261,8 @@ class Resolver:
                     self._store(key, ans)
                     return ans
                 last = f"{host}: no referral for {domain}"
-        self._auth_failures += 1
+        if not answered:  # only silence says direct queries are blocked here
+            self._auth_failures += 1
         return DnsAnswer("error", error=last)
 
     async def _pick_mode(self) -> str:

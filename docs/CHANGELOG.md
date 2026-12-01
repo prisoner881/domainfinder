@@ -5,6 +5,24 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.16 — 2026-12-01
+
+Found by the research-based audit (Bank of America, sector 52; Grainger, sector 42).
+
+### Fixed
+- **"Nameservers under the seed's domain" no longer depends on which NS set
+  the resolver returned.** Some zones are delegated by their registry to the
+  seed's own nameservers but list a CDN's nameservers inside the zone
+  (bankofamerica-style ccTLDs, `.brand` TLD sites). A recursive resolver
+  returns either set depending on its cache, so the same domains came out
+  owned or needs review on one run and rejected on the next. Candidates that
+  are not owned and have some positive evidence now get one query to their
+  registry's nameservers after the first scoring pass, and the namespace
+  evidence counts if either the delegation or the zone's own set is under
+  the seed's domain. The NS-set comparison is unchanged.
+- **A registry that answers without a referral no longer counts towards
+  turning direct DNS off.** Only silence from every server does.
+
 ## 1.9.15 — 2026-12-01
 
 Found by the research-based audit of sector 42 (on 1.9.14).

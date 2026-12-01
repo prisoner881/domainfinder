@@ -332,8 +332,17 @@ class Scorer:
                 add("foreign_redirect", N, f"redirects to unrelated {target}")
 
         # --- infrastructure in the seed's own namespace ---------------------
-        ns_ours = sorted({r for r in (self._host_ours(h, verified, d) for h in fp.ns)
-                          if r and r not in self.shared_ns_domains})
+        # Either side of the NS records counts: the registry's delegation to
+        # the seed's nameservers, or the set the zone itself publishes. A
+        # zone served by the seed's DNS may list a CDN's servers inside it.
+        def under_seed(hosts):
+            return sorted({r for r in (self._host_ours(h, verified, d) for h in hosts)
+                           if r and r not in self.shared_ns_domains})
+        ns_ours = under_seed(fp.ns)
+        ns_via = ""
+        if not ns_ours and fp.delegation_ns:
+            ns_ours = under_seed(fp.delegation_ns)
+            ns_via = " (registry delegation; the zone lists other nameservers)" if ns_ours else ""
         # "localhost.zdp.com" as MX is a placeholder that says "no mail here",
         # copied into many zones; it is not mail service run by the seed. It
         # does show the zone was set up from the seed's DNS template: medium,
@@ -345,7 +354,7 @@ class Scorer:
                                              if h.lower().startswith("localhost.")) if r})
         cn_ours = sorted({r for r in (self._host_ours(h, verified, d) for h in fp.www_cname) if r})
         if ns_ours:
-            add("namespace", S, f"nameservers under {ns_ours[0]}")
+            add("namespace", S, f"nameservers under {ns_ours[0]}{ns_via}")
         if mx_ours:
             add("namespace_mx", S, f"MX under {mx_ours[0]}")
         elif mx_placeholder:

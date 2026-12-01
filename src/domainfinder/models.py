@@ -122,6 +122,9 @@ class Fingerprint:
     brand_label: str = ""
     registered: bool | None = None  # None = unknown
     ns: list[str] = field(default_factory=list)
+    # The registry's delegation, when it differs from `ns` (the zone's own
+    # set, or whichever side the resolver returned).
+    delegation_ns: list[str] = field(default_factory=list)
     mx: list[str] = field(default_factory=list)
     mail_tenants: list[str] = field(default_factory=list)
     a: list[str] = field(default_factory=list)
