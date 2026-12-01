@@ -1,6 +1,6 @@
 # domainfinder: project handoff
 
-As of 2026-12-01 (release 1.9.14). This document is for whoever picks up
+As of 2026-12-01 (release 1.9.16). This document is for whoever picks up
 development next: a new Claude Code session, a cloud session or a person. Read
 it once in full, then use it as a reference alongside [README.md](README.md)
 (behavior) and [CHANGELOG.md](CHANGELOG.md) (every change).
@@ -18,10 +18,10 @@ repository on the maintainer's machine.
 |---|---|
 | What | **domainfinder**: a Python CLI. Give it one root domain, and it lists the other domains the same organization owns or operates, each with a score and its evidence. |
 | Repository | `prisoner881/domainfinder`, public, MIT license. Changes go straight to `main`. |
-| Released version | 1.9.14 |
+| Released version | 1.9.16 |
 | Language / deps | Python ≥ 3.11: httpx, dnspython, tldextract, cryptography, rich, python-dotenv, idna, psycopg (crt.sh's public database). Dev: pytest, respx. |
 | Size | About 7,600 lines in `src/`; about 400 offline tests |
-| Current activity | A validation run of about 100 companies across all 20 NAICS sectors, audited against researched ground truth (section 7) |
+| Current activity | The validation run of about 100 companies across all 20 NAICS sectors is complete and audited (section 7). No open fixes; remaining gaps are accepted. |
 
 ---
 
@@ -69,13 +69,17 @@ repository on the maintainer's machine.
   and `tests/test_cli.py` asserts it.
 - **Every code change** updates `docs/CHANGELOG.md` and the README where
   behavior changes, and adds tests in `tests/test_v<version>.py`
-  (`test_v1914.py` for 1.9.14).
+  (`test_v1916.py` for 1.9.16).
 - **No real company names in the repository** (docs, code, tests, commit
   messages). Use the fictional "Zyntara Data Processing, Inc." / `zdp.com`
   and generic descriptions ("a payments processor"). Infrastructure providers
   may be named (MarkMonitor, CSC, Cloudflare, Akamai, Proofpoint, crt.sh,
   GLEIF, SEC EDGAR, WhoisXML, HackerTarget, ...).
-- **Any release restarts the entire validation run,** so bundle fixes.
+- **A fix release does not restart the validation run.** A company with a
+  result on any version of the current minor line (1.9.x) needs no re-run;
+  verify fixes with targeted trials on the affected companies plus a few
+  others. A new full pass (for example for a 1.10.0 line) is the maintainer's
+  call.
 - **Privacy:** never put the maintainer's name or email in requests to outside
   services. The User-Agent is the generic
   `domainfinder/<version> (passive domain-ownership research)`. API keys never
@@ -211,7 +215,7 @@ domainfinder --list-sources
   in a separate git worktree (`.worktrees/dev`, branch `dev`), so a running
   batch keeps using the installed release.
   - A small local release script commits, fast-forwards `main` from `dev`,
-    pushes, reinstalls, and restarts the run.
+    pushes and reinstalls (no run restart).
   - Commits pushed to `main` from elsewhere must be synced into `dev` first.
 - **Tests:** `python -m pytest -q`. Offline: a conftest blocks network access,
   and HTTP is mocked with respx.
@@ -313,6 +317,12 @@ EOF
   - GLEIF legal-form and country checks.
   - Shared hosting recognized by network name.
   - Government agency and suffix rules.
+- **1.9.15:** the most specific learned IP network wins; carrier blocks larger
+  than a /16 are not reused; missing netblocks get one more try.
+- **1.9.16:** the registry's NS delegation is read for candidates it could
+  change, and "nameservers under the seed" counts from either the delegation
+  or the zone's own NS set; a registry answering without a referral no longer
+  counts towards disabling direct DNS.
 
 ---
 
@@ -329,23 +339,24 @@ EOF
    reading scores.
 3. Fix errors and needed enhancements as general rules, with docs, CHANGELOG
    and tests.
-4. Re-run everything on the latest version, and loop until all batches have
-   run on the latest version and match their real footprints as closely as
-   possible without side effects.
+4. Companies last run on an older minor line (1.8.x) were re-run; a company
+   with any 1.9.x result is not re-run for a fix release.
 
-### Status (2026-12-01)
-- **1.9.13:** a full run of all 20 sectors was completed and audited.
-- **1.9.14:** the full run restarted.
-  - The first six sectors are done and audited. They match 1.9.13 and the
-    research, apart from one real-world data change and one network-lookup bug
-    (below).
-  - The remaining sectors were in progress.
+### Status (2026-12-01): complete
+- **All ~100 companies have a 1.9.x result** (1.9.13 or 1.9.15), and every
+  one was audited against its researched footprint.
+- **Fixes after the last results** (1.9.15, 1.9.16) were verified with targeted
+  trials on the affected companies and unaffected controls; no full re-run.
 - **Results are precise:** audited companies show no false positives among
-  owned results.
+  owned results beyond the accepted gaps below.
 - **Remaining misses are mostly discovery limits:**
   - domains nothing public links to the organization;
   - free reverse-NS quota;
-  - organizations that publish no name anywhere (`--org` is the remedy).
+  - organizations that publish no name anywhere (below).
+- **Maintainer's assessment:** the remaining weaknesses come from the task's
+  adversarial nature and the lack of reliable intelligence on arbitrary
+  companies. Further tuning would risk existing results or add complexity for
+  diminishing gains.
 
 ### Known accepted gaps (general patterns)
 - **A divested subsidiary's registrations still in the seller's former name**
@@ -357,35 +368,26 @@ EOF
   under the shared-infrastructure policy. Debatable.
 - **Occasional run-to-run flakes:** a double DNS failure, an intermittent
   same-NS-set miss, quota-limited reverse NS.
-
-### Open question for the maintainer
-- **Non-consolidated joint ventures** whose sites still use a certificate in the
-  parent brand's own name come out owned. Should certificate control decide, or
-  business ownership?
+- **Joint ventures.** Policy: a non-consolidated joint venture is *not* owned.
+  But a JV site still using a certificate in the parent brand's own name can
+  come out owned: nothing visible on the domain tells a JV from a subsidiary,
+  so there is no reliable rule. Accepted (maintainer decision).
+- **Seeds that expose no organization name** (privacy WHOIS, a certificate
+  without `O=`, CDN DNS and hosting, no mail, homepage blocked to automated
+  requests) find nothing. The remedy is the user passing `--org`; even then
+  such a seed gives little, because nothing links its other domains to it.
+  Guessing names, scraping pages or website-to-company lookups were rejected
+  as unreliable. Accepted (maintainer decision).
 
 ---
 
 ## 8. Open work
 
-### Unreleased fix (1.9.15, in development)
-- **Bug:** IP-network lookups reused the *first* cached network containing an
-  address, not the most specific one. When a carrier's large block (a /8) had
-  been learned first, a company's own reassigned small block inside it was
-  answered with the carrier's. The company's domains then lost "IP in the
-  organization's network" depending only on lookup order.
-- **Fix:**
-  - The most specific learned network wins.
-  - Networks larger than a /16 (IPv6 /32) are reused only when a CDN, cloud or
-    hosting provider runs them.
-  - Addresses still without a network after fingerprinting get one more try.
-- **Files:** `collectors/rdap.py`, `pipeline.py`, tests and CHANGELOG.
-- **Before release:** a trial on the affected companies, and a check on the
-  number of extra registry lookups.
+Nothing is in development. 1.9.16 is released and installed.
 
-### Backlog (design first, not built)
+### Backlog (design first, not built; low value, optional)
 - **DMARC reporting mailbox:** a per-account DMARC `rua` mailbox as strong
   evidence.
-- **"Nameservers under the seed":** registry delegation versus zone NS.
 - **Managed DNS pool plus the seed's zone administrator** as a stronger
   combined signal.
 - **Certificates issued by a hosting or CMS provider** shouldn't count as
@@ -393,9 +395,8 @@ EOF
   is the seed.
 - **The client-site rule** versus local-only ccTLD registrars, and versus
   companies using two brand-protection registrars.
-- **Organization discovery for nameless seeds** (Wikidata / EDGAR by website).
 - **A near-miss NS re-check** in same-NS-set.
-- **The parent-shares-IT gap,** and the joint-venture question above.
+- **The parent-shares-IT gap.**
 - **Count the seed's SOA contact** toward the two-infrastructure override for
   different-organization registrants.
 
@@ -442,7 +443,9 @@ EOF
   intermittently.
 
 ## 12. Next steps
-1. Release 1.9.15 after its trial, then restart and re-audit the full run.
-2. Answer the joint-venture question; implement it as a general rule if needed.
-3. Work the backlog: design first, measured across the corpus, bundled to
-   limit restarts.
+The validation loop is done. Optional, only if the maintainer asks:
+1. Turn the per-company research notes into labelled domain lists and score
+   every run against them, so regressions and real-world drift show up
+   automatically.
+2. Backlog items above: design first, measured across the corpus.
+3. A new full validation pass on a future minor line.
