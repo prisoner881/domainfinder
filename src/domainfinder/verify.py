@@ -33,6 +33,7 @@ WEIGHTS = {
     "mail_tenant": 50,
     "mx_host": 45,
     "netblock": 50,
+    "netblock_former": 25,
     "token": 50,
     "cert_org": 50,
     "cert_org_sub": 50,
@@ -133,7 +134,7 @@ CHANNELS = {
     "zone": ("soa_rname", "mx_placeholder"),
     "mail": ("mail_tenant", "mx_host", "namespace_mx", "spf_seed", "spf_shared",
              "dmarc_auth", "dmarc_vendor", "dmarc_to_seed"),
-    "hosting": ("netblock", "namespace_www"),
+    "hosting": ("netblock", "netblock_former", "namespace_www"),
     "token": ("token",),
     "certificate": ("cert_link", "ct_cocert", "cert_org", "cert_org_sub", "ct_org_sub", "ct_org_current", "ct_org_historic",
                     "ct_org_acquired", "ct_org_acquired_historic"),
@@ -225,13 +226,28 @@ class SeedProfile:
         data = load_data()
         p = cls(fp=fp, org_names=org_names, brand_labels=brand_labels)
         for nb in fp.netblocks:
-            if nb.org and not data.is_shared_hosting_org(nb.org):
+            if nb.org and not data.is_shared_hosting_net(nb):
                 p.netblocks.append(nb)
                 if nb.org not in p.infra_orgs:
                     p.infra_orgs.append(nb.org)
             elif nb.org and any_match(nb.org, org_names):
                 p.netblocks.append(nb)
         return p
+
+
+GOV_SUFFIX = re.compile(r"^(?:[a-z0-9-]+\.)*(?:gov|gob|gouv|govt|gv|gc|gub|go)\.[a-z]{2}$")
+
+
+def foreign_government_suffix(domain: str, seed: str) -> str:
+    """The domain's government-only public suffix ('gov.au') when it is not
+    the seed's own, or "". Such registries (gov.au, gov.uk, gob.mx, gc.ca, go.jp,
+    ...) admit only their country's government bodies, so a seed elsewhere
+    cannot own the domain (it may operate it for that government)."""
+    from .domains import suffix
+    sfx = suffix(domain)
+    if not sfx or not GOV_SUFFIX.match(sfx):
+        return ""
+    return sfx if suffix(seed) != sfx else ""
 
 
 class Scorer:
@@ -253,6 +269,11 @@ class Scorer:
         # The seed organization's own names (not its subsidiaries'): set by the
         # pipeline; used to tell a subsidiary-name match from the seed's own.
         self.core_orgs: list[str] | None = None
+        # Former legal names (GLEIF): neither the organization's nor another's.
+        self.former_orgs: list[str] = []
+        # A parent organization's name shared by its siblings (a .gov
+        # department): neither the seed's nor another's.
+        self.parent_orgs: list[str] = []
         self.shared_ns_domains = set(shared_ns_domains or ())
         self.ct_cocerts = ct_cocerts or {}
         self.data = load_data()
@@ -374,8 +395,15 @@ class Scorer:
             if om:
                 add("netblock", S, f"IP in {nb.label()}")
                 break
-            if not data.is_shared_hosting_org(nb.org) and (same_handle or infra):
+            if not data.is_shared_hosting_net(nb) and (same_handle or infra):
                 add("netblock", S, f"IP in seed's netblock {nb.label()}")
+                break
+            if nb.org and not data.is_shared_hosting_net(nb) and any_match(nb.org, self.former_orgs):
+                # A network still registered under the organization's former
+                # legal name: probably its own, but networks can go with a
+                # business renamed or spun off under the old name. Medium,
+                # never control on its own.
+                add("netblock_former", M, f"IP in {nb.label()}, registered under a former name of the organization")
                 break
 
         # --- TXT tokens -------------------------------------------------------
@@ -396,6 +424,12 @@ class Scorer:
                     add("cert_org", S, f"TLS certificate O={fp.cert.subject_org}")
             elif self._brand_org(fp.cert.subject_org):
                 add("brand_org", W, f"TLS certificate O={fp.cert.subject_org} carries the brand name")
+            elif any_match(fp.cert.subject_org, self.parent_orgs):
+                add("parent_org", I, f"TLS certificate O={fp.cert.subject_org} is the seed's parent department; "
+                    f"not counted either way", 0)
+            elif any_match(fp.cert.subject_org, self.former_orgs):
+                add("former_org", I, f"TLS certificate O={fp.cert.subject_org} is a former name of the "
+                    f"organization; not counted either way", 0)
             elif not data.is_shared_hosting_org(fp.cert.subject_org):
                 flags["different_org"] = flags["different_org"] or fp.cert.subject_org
                 add("different_org_cert", N, f"TLS certificate issued to {fp.cert.subject_org}")
@@ -411,6 +445,11 @@ class Scorer:
                     flags["registration_match"] = True
             elif self._brand_org(rorg):
                 add("brand_org", W, f"RDAP registrant {rorg} carries the brand name")
+            elif any_match(rorg, self.parent_orgs):
+                add("parent_org", I, f"RDAP registrant {rorg} is the seed's parent department; not counted either way", 0)
+            elif any_match(rorg, self.former_orgs):
+                add("former_org", I, f"RDAP registrant {rorg} is a former name of the organization; "
+                    f"not counted either way", 0)
             else:
                 flags["different_org"] = rorg
                 add("different_org_rdap", N, f"RDAP registrant is {rorg}")
@@ -860,6 +899,13 @@ class Scorer:
                                    "only a redirect and the name link it to the seed (anyone can redirect a domain)"))
                 return min(score, self.high - 1), Classification.REVIEW, status
         if score >= self.high and strong and control:
+            gov = foreign_government_suffix(fp.domain, self.seed.fp.domain)
+            if gov:
+                # gov.au, gov.uk, gov.in, ...: that country's registry lets
+                # only its own government bodies register there.
+                ev.append(Evidence("foreign_government", Strength.INFO, 0,
+                                   f"under {gov}, which only that country's government can register"))
+                return min(score, self.high - 1), Classification.REVIEW, status
             client = self._operated_for_client(fp, ev, control_kinds)
             if client:
                 ev.append(Evidence("operated_for_client", Strength.INFO, 0, client))
@@ -958,7 +1004,7 @@ class Scorer:
             if "netblock" not in have:
                 for nb in fp.netblocks:
                     same = any(nb.handle and nb.handle == x.handle and nb.start == x.start for x in a.netblocks)
-                    if same and not self.data.is_shared_hosting_org(nb.org):
+                    if same and not self.data.is_shared_hosting_net(nb):
                         add("netblock", Strength.STRONG, f"IP in {nb.label()}, the network of attested {a.domain}")
                         have.add("netblock")
                         break

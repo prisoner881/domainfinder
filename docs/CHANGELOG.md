@@ -5,6 +5,105 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.14 — 2026-12-01
+
+Found by the research-based audit of sectors 48–92 (on 1.9.13).
+
+### Fixed
+- **Self-hosted nameservers under a sibling domain are the seed's own.**
+  A nameserver that HackerTarget lists with 200 or more domains is treated
+  as shared DNS infrastructure unless it is under the seed's own domain.
+  A railroad whose own DNS runs under a sibling domain (its seed `up.com`,
+  its nameservers under `uprr.com`) had that domain called shared, and
+  every "nameservers under" credit for it was dropped: two of its domains
+  fell from owned to *needs review*. A nameserver whose address is in a
+  netblock registered to the seed's organization (by name, or the owner of
+  the seed's own non-shared netblock) is now the seed's own DNS. CDN,
+  cloud and hosting networks never count. Across the corpus it changes
+  three companies' own nameservers (a railroad, a consultancy and a cable
+  company); every other "shared" nameserver is on a provider's network
+  (Akamai, AT&T, CenturyLink, Cogent, Imperva, Dyn, IBM) and stays shared.
+  Trials: the consultancy regains 13 owned domains, the cable company
+  about 470 (400 of them registered to it; the rest on its corporate DNS
+  with its own zone administrator).
+- **A former legal name is neither the organization's nor another's.**
+  Since 1.9.8, names GLEIF records as previous legal names are not the
+  organization's (a renamed company's old name can pass to a spun-off
+  company). But a registration or certificate under the organization's own
+  old name then counted as *another* organization (−40 / −20): a real
+  estate firm's country domains, still registered under its pre-rebrand
+  name, fell from owned on the same mail tenant, certificates and contact
+  email. Former names (of the entity and its GLEIF subsidiaries) are now
+  neutral: no points, no penalty, noted in the evidence. Checked on the
+  renamed-and-spun-off case that motivated 1.9.8: its results are
+  unchanged and the old name's domains stay out.
+- **A network registered under a former name is medium evidence.** A
+  healthcare company's network is still registered under its pre-2016 name;
+  its country domains, redirecting to it and hosted there, lost "IP in the
+  organization's network" when 1.9.8 dropped former names, and fell from
+  owned. Such a network now counts as medium hosting evidence
+  (`netblock_former`, 25), never control on its own: a network can go with
+  a business spun off under the old name (in the renamed-and-spun-off case,
+  a spun-off company's domain on an old-name network stays rejected).
+- **Organization names are deduplicated exactly.** Names from GLEIF and
+  Exhibit 21 were skipped when they loosely matched one already listed, so
+  a broad name was lost behind a narrower one ('Shred-it GmbH' behind
+  'Shred-it Belgium'), and a registrant matching only the broad name
+  ('Shred-It International ULC') counted as another organization (−40).
+  Only exact (normalized) duplicates are skipped now. Trials across the
+  subsidiary-heavy seeds: a waste company's shredding brand rises from
+  rejected to *needs review*, a conglomerate's insulation maker's two
+  domains become owned; nothing else changes class.
+- **An organization name with an alternate name in parentheses is two
+  names.** "Davita (DaVita Inc)" from old certificates matched neither the
+  company's GLEIF record nor its own domains' registrants, and the GLEIF
+  lookup was skipped. Such names are split ("Davita", "DaVita Inc"); a
+  former name in parentheses ("(formerly …)") is dropped. One seed in the
+  corpus has such a name; its owned domains go from 2 to 30.
+- **GLEIF: a same-name company with another legal form is not the seed.**
+  With legal forms stripped, the seed "monro, inc" matched "MONRO
+  LIMITED" (an unrelated UK company), which was taken as the seed's legal
+  entity. A loose match is now rejected when its legal form contradicts the
+  seed's (Inc against Limited), unless the registrant country confirms it.
+  One seed in the corpus is affected.
+- **Shared hosting is recognized by the network's name too.** Some
+  registries return a network's maintainer as its organization
+  ("EPMaintainer"), so 1.9.10's Episerver entry never matched and a
+  lubricants company's sold international business still had "IP in the
+  seed's netblock" from a shared Episerver host (one point short of owned).
+  A netblock is now shared hosting when its organization or its name
+  ("SE-EPISERVER-STOCKHOLM") names a shared-hosting provider. Across the
+  corpus three networks are newly matched; the other two are carrier
+  blocks assigned to a subsidiary, whose own name still matches first.
+- **GLEIF: a same-name company in another country is not the seed.** A
+  registrant country spelled out ("UNITED STATES") was ignored, so two
+  federal agencies matched same-name companies abroad (a Danish and a
+  Norwegian one). The country is now normalized to its ISO code, and a
+  loose name match in another country is rejected. Replaying the lookup
+  for every seed changes only those two.
+- **A .gov agency's parent department is not its own name.** The .gov
+  registry lists the department ("Department of Commerce") as registrant
+  for every agency under it, so an agency's run owned its parent
+  department's and sibling bureaus' domains (commerce.gov, doc.gov,
+  trade.gov). On a .gov seed, a "Department of …" registrant that none of
+  the agency's other names matches is now neutral, like a former name.
+  Agencies registered under their own name are unaffected.
+- **Government office names match only exactly.** "Department of
+  Agriculture" (a federal department's registrant name) matched as the
+  leading words of other governments' departments ("Department of
+  Agriculture, Fisheries and Forestry", "Department of Agriculture and
+  Rural Development"), so a federal department's run owned another
+  country's agriculture-department domains; "Department of Health"
+  (a state government) matched "Department of Health and Human Services".
+  Names that are a government office ("Department / Ministry / Office /
+  Bureau … of …") now match only exactly, a leading "U.S." ignored. No
+  company seed's results change.
+- **Another country's government-only suffix is never owned.** gov.au,
+  gov.uk, gov.in, gob.mx, gc.ca, go.jp and the like admit only that
+  country's government bodies, so a domain there is at most *needs review*
+  for any seed not under the same suffix (the seed may operate it, not own
+  it).
+
 ## 1.9.13 — 2026-11-30
 
 Found by the research-based audit of sectors 21 and 31 (on 1.9.12).

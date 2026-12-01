@@ -5,12 +5,13 @@ from __future__ import annotations
 import asyncio
 from collections import Counter
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Callable
 
 from .cache import CACHE_FILE, Cache
-from .collectors.gleif import prefer_named_parent, seed_family
+from .collectors.gleif import country_code, prefer_named_parent, seed_family
 from .collectors.rdap import RdapClient
 from .config import Settings
 from .dns import Resolver
@@ -73,15 +74,33 @@ def _priority(c: Candidate) -> tuple:
     return (min(ranks) if ranks else 99, -len(c.sources), c.domain)
 
 
+PAREN_NAME = re.compile(r"^\s*([^()]+?)\s*\(([^()]+)\)\s*$")
+FORMER_PREFIX = re.compile(r"(?i)^(formerly|previously|f/?k/?a|fka|aka|a/k/a|dba|d/b/a|trading as|t/a)\b")
+
+
 def derive_org_names(seed_fp: Fingerprint, ct_orgs: list[str], user_orgs: list[str], brand: str) -> list[str]:
     from .data import load as load_data
 
     data = load_data()
     names: list[str] = []
 
-    def add(n: str):
+    def add_one(n: str):
         if n and is_meaningful(n) and n.strip() not in names:
             names.append(n.strip())
+
+    def add(n: str):
+        # 'Davita (DaVita Inc)' (a certificate organization with an
+        # alternate name in parentheses) is two names, neither of which
+        # matches the combined string. A former name in parentheses
+        # ('Zyntara Inc. (formerly ZDP Ltd)') is dropped.
+        m = PAREN_NAME.match(n or "")
+        if not m:
+            add_one(n)
+            return
+        add_one(m.group(1))
+        inner = m.group(2).strip()
+        if not FORMER_PREFIX.match(inner):
+            add_one(inner)
 
     for n in user_orgs:
         add(n)
@@ -91,14 +110,35 @@ def derive_org_names(seed_fp: Fingerprint, ct_orgs: list[str], user_orgs: list[s
     for n in ct_orgs:
         if not data.is_brand_registrar(n):
             add(n)
-    r = seed_fp.rdap.registrant_org
-    if r and not data.is_proxy_registrant(r, seed_fp.rdap.registrar):
-        add(r)
     # A netblock registered to something that looks like the seed's name.
     for nb in seed_fp.netblocks:
-        if nb.org and not data.is_shared_hosting_org(nb.org) and plausible_org_for_label(nb.org, brand):
+        if nb.org and not data.is_shared_hosting_net(nb) and plausible_org_for_label(nb.org, brand):
             add(nb.org)
+    r = seed_fp.rdap.registrant_org
+    if r and not data.is_proxy_registrant(r, seed_fp.rdap.registrar) and not gov_parent_org(seed_fp, names):
+        add(r)
     return names
+
+
+GOV_DEPARTMENT = re.compile(r"(?i)^(the\s+)?(u\.?\s?s\.?\s+|united states\s+)?department\s+of\b")
+
+
+def gov_parent_org(seed_fp: Fingerprint, names: list[str]) -> str:
+    """For a .gov seed, the registrant organization when it is the parent
+    department rather than the agency itself, or "". The .gov registry lists
+    the department ('Department of Commerce') for every agency under it, so
+    it is not the seed's own name: counting it would make sibling agencies'
+    domains the seed's. Only a department name that none of the seed's other
+    names (certificate, CT, network) matches counts as a parent."""
+    from .orgnames import any_match
+
+    if suffix(seed_fp.domain) != "gov":
+        return ""
+    r = (seed_fp.rdap.registrant_org or "").strip()
+    if not r or not GOV_DEPARTMENT.match(r):
+        return ""
+    others = [n for n in names if n.strip() != r]
+    return r if others and not any_match(r, others) else ""
 
 
 COPYRIGHT_LEGAL_FORMS = {
@@ -235,7 +275,7 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
         tick("looking up the organization in GLEIF")
         cc = seed_fp.rdap.registrant_country.strip()
         try:
-            fam, why = await seed_family(collectors.http, org_names, cc if len(cc) == 2 else "")
+            fam, why = await seed_family(collectors.http, org_names, country_code(cc))
         except Exception as e:  # noqa: BLE001 - GLEIF is enrichment; it must never sink the run
             log.debug("gleif lookup failed", exc_info=True)
             fam, why = None, f"lookup failed: {type(e).__name__}"
@@ -373,18 +413,30 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
     stage, stage_total = "verifying candidates", len(cands)
     items = list(await asyncio.gather(*(fp_one(c) for c in cands)))
     scoring_orgs = list(org_names)
-    from .orgnames import any_match
+    from .orgnames import any_match, normalize
+
+    # Duplicates are dropped by exact (normalized) name only. A looser test
+    # dropped broader names: 'Shred-it GmbH' ("shred it") matched 'Shred-it
+    # Belgium' already listed and was left out, so 'Shred-It International
+    # ULC' (matching "shred it", not "shred it belgium") counted as another
+    # organization.
+    seen_norm = {normalize(n) for n in scoring_orgs}
+
+    def add_name(n: str) -> None:
+        k = normalize(n)
+        if k and k not in seen_norm:
+            seen_norm.add(k)
+            scoring_orgs.append(n)
 
     if fam:
         for n in fam.names():
-            if not any_match(n, scoring_orgs):
-                scoring_orgs.append(n)
+            add_name(n)
     # The legal entities the seed's own SEC filing lists as its subsidiaries
     # are its own, like GLEIF's consolidated subsidiaries: a registrant or
     # certificate naming one is not another organization.
     for n in ctx.sec_subsidiaries:
-        if is_meaningful(n) and not any_match(n, scoring_orgs):
-            scoring_orgs.append(n)
+        if is_meaningful(n):
+            add_name(n)
     if attested_set:
         scoring_orgs += await attested_names(collectors, items, attested_set, org_names, ctx)
     profile = SeedProfile.build(seed_fp, scoring_orgs, brand_labels)
@@ -392,6 +444,12 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
     scorer = Scorer(profile, settings.high_threshold, settings.review_threshold,
                     ctx.ct_org_domains, ctx.subsidiary_names, ctx.shared_ns_domains, ctx.ct_cocerts)
     scorer.attested = attested_set
+    scorer.former_orgs = [n for n in (fam.former_names() if fam else []) if not any_match(n, scoring_orgs)]
+    parent = gov_parent_org(seed_fp, org_names)
+    scorer.parent_orgs = [parent] if parent else []
+    if parent:
+        ctx.notes.append(f"org: {parent!r} is the .gov registrant for every agency under it, not the seed's own "
+                         f"name; a domain naming it is neither counted for nor against the seed")
     scorer.core_orgs = list(org_names)
     scorer.anchors = [fp for fp, _ in items if fp.domain in attested_set and fp.registered is not False]
     results = score_all(scorer, items)

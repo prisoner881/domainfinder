@@ -96,6 +96,16 @@ class ReferenceData:
         org = (org or "").lower()
         return any(r.search(org) for r in self._org_res)
 
+    def is_shared_hosting_net(self, nb) -> bool:
+        """A netblock run by a shared-hosting provider, judged by its
+        organization or its name: some registries return the maintainer
+        ('EPMaintainer') as the organization, while the network's name
+        ('SE-EPISERVER-STOCKHOLM') names the provider."""
+        if nb is None:
+            return False
+        name = (getattr(nb, "name", "") or "").replace("-", " ").replace("_", " ")
+        return self.is_shared_hosting_org(getattr(nb, "org", "")) or bool(name and self.is_shared_hosting_org(name))
+
     def registrar_family(self, registrar: str) -> str:
         """The brand-protection provider a registrar entity belongs to, or ""."""
         r = (registrar or "").lower()

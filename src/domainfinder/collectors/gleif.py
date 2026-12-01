@@ -37,12 +37,13 @@ class Entity:
     lei: str
     legal_name: str
     other_names: list[str] = field(default_factory=list)
+    former_names: list[str] = field(default_factory=list)  # GLEIF PREVIOUS_LEGAL_NAME
     country: str = ""
     status: str = ""
 
     def to_dict(self) -> dict:
         return {"lei": self.lei, "legal_name": self.legal_name, "other_names": self.other_names,
-                "country": self.country, "status": self.status}
+                "former_names": self.former_names, "country": self.country, "status": self.status}
 
 
 @dataclass
@@ -67,6 +68,20 @@ class Family:
                 out.append(n)
         return out
 
+    def former_names(self) -> list[str]:
+        """Former legal names of the entity and its subsidiaries that are not
+        also current names. Neither the organization's nor another's: a
+        registration made under the old name is the organization's own, but
+        the old name may since have passed to a spun-off company."""
+        current = {normalize(n) for n in self.names()}
+        out: list[str] = []
+        for n in [*self.entity.former_names, *(x for c in self.children for x in c.former_names)]:
+            k = normalize(n)
+            if n and k not in current and is_meaningful(n):
+                current.add(k)
+                out.append(n)
+        return out
+
     def leis(self) -> set[str]:
         return {self.entity.lei} | {c.lei for c in self.children}
 
@@ -82,9 +97,12 @@ def _entity(rec: dict) -> Entity | None:
     # Former legal names are left out: a name the entity gave up may belong
     # to someone else now (a company renamed itself and spun off a new
     # company under its old name).
-    others = [o.get("name", "") for o in (e.get("otherNames") or []) + (e.get("transliteratedOtherNames") or [])
-              if isinstance(o, dict) and o.get("name") and o.get("type") != "PREVIOUS_LEGAL_NAME"]
+    every = [o for o in (e.get("otherNames") or []) + (e.get("transliteratedOtherNames") or [])
+             if isinstance(o, dict) and o.get("name")]
+    others = [o["name"] for o in every if o.get("type") != "PREVIOUS_LEGAL_NAME"]
+    former = [o["name"] for o in every if o.get("type") == "PREVIOUS_LEGAL_NAME"]
     return Entity(lei=a.get("lei", ""), legal_name=(e.get("legalName") or {}).get("name", ""), other_names=others,
+                  former_names=former,
                   country=((e.get("legalAddress") or {}).get("country") or ""),
                   status=((a.get("registration") or {}).get("status") or ""))
 
@@ -103,6 +121,39 @@ def _loose(name: str) -> str:
     while toks and toks[-1] in LEGAL_FORMS:
         toks.pop()
     return " ".join(toks)
+
+
+# Legal forms grouped by kind: 'Inc.' and 'Corporation' are one kind,
+# 'Limited' and 'plc' another.
+FORM_KIND = {"inc": "corp", "incorporated": "corp", "corp": "corp", "corporation": "corp", "llc": "llc",
+             "ltd": "ltd", "limited": "ltd", "plc": "ltd", "lp": "lp", "llp": "llp", "ag": "ag", "gmbh": "gmbh",
+             "sa": "sa", "sas": "sa", "se": "se", "nv": "nv", "bv": "bv", "spa": "spa", "srl": "srl", "ab": "ab",
+             "as": "as", "pty": "pty", "pte": "pte", "kk": "kk", "oy": "oy", "aps": "aps"}
+
+
+COUNTRY_NAMES = {"united states": "US", "united states of america": "US", "usa": "US", "u s a": "US",
+                 "united kingdom": "GB", "great britain": "GB", "canada": "CA", "germany": "DE", "france": "FR",
+                 "japan": "JP", "australia": "AU", "netherlands": "NL", "switzerland": "CH", "ireland": "IE"}
+
+
+def country_code(value: str) -> str:
+    """An ISO 3166 alpha-2 code from a registrant country ('US' or 'UNITED
+    STATES'), or "" when unknown."""
+    v = (value or "").strip()
+    if len(v) == 2 and v.isalpha():
+        return v.upper()
+    return COUNTRY_NAMES.get(re.sub(r"[^a-z ]+", " ", v.lower()).strip(), "")
+
+
+def _form(name: str) -> str:
+    """The kind of legal form a name ends in ('corp', 'ltd', ...), or ""."""
+    toks = re.sub(r"[^a-z0-9]+", " ", (name or "").lower()).split()
+    for t in reversed(toks):
+        if t in FORM_KIND:
+            return FORM_KIND[t]
+        if t not in ("co", "company", "public", "the"):
+            break
+    return ""
 
 
 def _strict(name: str) -> str:
@@ -139,6 +190,21 @@ async def find_entity(http: Http, name: str, country: str = "") -> tuple[Entity 
 
     strict = [e for e in ents if any(_strict(n) == _strict(name) for n in names(e))]
     loose = [e for e in ents if _loose(name) and any(_loose(n) == _loose(name) for n in names(e))]
+    # A loose match whose legal form contradicts the seed's ('monro, inc'
+    # against 'MONRO LIMITED', a UK company) is another company with the
+    # same name, unless the registrant country confirms it.
+    want = _form(name)
+    if want:
+        loose = [e for e in loose
+                 if (country and e.country.upper() == country.upper())
+                 or not any(_loose(n) == _loose(name) and _form(n) and _form(n) != want for n in names(e))
+                 or any(_loose(n) == _loose(name) and _form(n) == want for n in names(e))]
+    if country:
+        # A same-name company in another country is another company: 'NOAA'
+        # (a US agency) is not 'Noaa ApS' (Denmark). Exact names with their
+        # legal form kept may still differ in country (a parent registered
+        # abroad), so only loose matches are filtered.
+        loose = [e for e in loose if not e.country or e.country.upper() == country.upper()]
     for pool in (strict, loose):
         if country and len(pool) > 1:
             same = [e for e in pool if e.country.upper() == country.upper()]
