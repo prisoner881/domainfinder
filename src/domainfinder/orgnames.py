@@ -38,6 +38,17 @@ def tokens(name: str) -> list[str]:
     return normalize(name).split()
 
 
+GOV_OFFICE = re.compile(r"^(?:(?:u s|us|united states|federal)\s+)?((?:department|ministry|office|bureau|secretariat|"
+                        r"secretary|directorate|agency|administration|commission|council)\s+(?:of|for)\s.+)$")
+
+
+def _gov_office(normalized: str) -> str:
+    """The office part of a normalized government office name ('department
+    of agriculture' for 'u s department of agriculture'), or ""."""
+    m = GOV_OFFICE.match(normalized)
+    return m.group(1) if m else ""
+
+
 def same_org(a: str, b: str) -> bool:
     """True when two organization names plausibly name the same company.
 
@@ -51,6 +62,13 @@ def same_org(a: str, b: str) -> bool:
         return False
     if na == nb:
         return True
+    # 'Department of Agriculture' names many governments' departments; as
+    # the leading words of 'Department of Agriculture, Fisheries and
+    # Forestry' (Australia) it is not the same body. Government office names
+    # match only exactly (a leading 'U.S.' or 'United States' ignored).
+    ga, gb = _gov_office(na), _gov_office(nb)
+    if ga or gb:
+        return bool(ga and gb and ga == gb)
     ta, tb = na.split(), nb.split()
     short, long_ = (ta, tb) if len(ta) <= len(tb) else (tb, ta)
     if len(short) < 2 and len("".join(short)) < 10:

@@ -139,7 +139,10 @@ class HackerTargetSource(Source):
             found = {d for d in (registrable(x) for x in lines) if d}
             if len(lines) >= HT_CAP:
                 capped.append((h, lines[-1]))
-            own_ns = registrable(h) == ctx.seed.domain  # a.ns.zdp.com: the seed's own DNS, never a provider's
+            # a.ns.zdp.com, or a nameserver in a network registered to the seed's
+            # organization: the seed's own DNS, never a provider's, however many
+            # domains it serves (a company's own registrations).
+            own_ns = registrable(h) == ctx.seed.domain or await ns_on_own_network(ctx, h)
             if how == "union" and len(found) >= SHARED_NS_COUNT and not own_ns:
                 # Not the seed's own nameserver: a DNS service shared by many
                 # unrelated domains. Don't pull them in; tell the scorer.
@@ -178,6 +181,32 @@ SHARED_IP_COUNT = 50
 REVERSE_IP_MAX_ADDRESSES = 2
 
 
+async def ns_on_own_network(ctx: SourceContext, host: str) -> bool:
+    """The nameserver's address is in a netblock registered to the seed's
+    organization (by name, or the organization of the seed's own non-shared
+    netblock): self-hosted DNS. CDN, cloud and hosting networks never count."""
+    from ..orgnames import any_match
+
+    data = load_data()
+    own_orgs = [n.org for n in ctx.seed.netblocks
+                if n.org and not data.is_shared_hosting_net(n) and not CDN_NETBLOCK.search(f"{n.name} {n.org}")]
+    names = list(ctx.org_names) + own_orgs
+    if not names:
+        return False
+    try:
+        ans = await ctx.resolver.query(host, "A")
+        for ip in [r for r in ans.records if r.count(".") == 3][:2]:
+            nb = await ctx.collectors.rdap.ip(ip)
+            if nb is None or not nb.org or data.is_shared_hosting_net(nb) \
+                    or CDN_NETBLOCK.search(f"{nb.name} {nb.org}"):
+                continue
+            if any_match(nb.org, names):
+                return True
+    except Exception as e:  # a lookup problem leaves the old behaviour
+        log.debug("own-network check for %s failed: %s", host, e)
+    return False
+
+
 def own_addresses(fp, limit: int = REVERSE_IP_MAX_ADDRESSES) -> list[str]:
     """A domain's IPv4 addresses worth a reverse-IP lookup: in a netblock
     registered to an organization of its own, not to a CDN, cloud or hosting
@@ -191,7 +220,7 @@ def own_addresses(fp, limit: int = REVERSE_IP_MAX_ADDRESSES) -> list[str]:
         except ValueError:
             continue
         nb = next((n for n in fp.netblocks if n.cidr and _contains(n.cidr, addr)), None)
-        if nb is None or CDN_NETBLOCK.search(f"{nb.name} {nb.org}") or data.is_shared_hosting_org(nb.org):
+        if nb is None or CDN_NETBLOCK.search(f"{nb.name} {nb.org}") or data.is_shared_hosting_net(nb):
             continue
         out.append(ip)
     return out[:limit]
