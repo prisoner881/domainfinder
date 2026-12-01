@@ -380,6 +380,8 @@ pytest
 
 The tests use recorded RDAP fixtures and mocked HTTP (`respx`). A guard in `tests/conftest.py` makes any real network connection fail.
 
+Picking up development? Start with [HANDOFF.md](HANDOFF.md): project rules, architecture, workflow, the validation run and open work.
+
 ## License
 
 MIT
