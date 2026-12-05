@@ -34,6 +34,12 @@ WEIGHTS = {
     "mx_host": 45,
     "netblock": 50,
     "netblock_former": 25,
+    "netblock_provider": 50,
+    "redirect_provider": 60,
+    "namespace_provider": 50,
+    "mx_provider": 50,
+    "www_provider": 50,
+    "spf_provider": 35,
     "token": 50,
     "cert_org": 50,
     "cert_org_sub": 50,
@@ -53,6 +59,7 @@ WEIGHTS = {
     "spf_seed": 35,
     "spf_shared": 20,
     "soa_rname": 25,
+    "soa_provider": 25,
     "mx_placeholder": 25,
     "registrar_region": 10,
     "registrar_brand": 5,
@@ -90,6 +97,16 @@ INFRA_KINDS = {"redirect", "namespace", "namespace_mx", "namespace_www", "ns_set
 # similarity alone (same registrar and region, brand in the name, certificates
 # that have expired, SEC subsidiary names) stops at "needs review".
 CONTROL_KINDS = INFRA_KINDS | {"cert_org", "ct_org_current", "rdap_org", "whois_org", "whois_email"}
+# For a seed that is itself a cloud, CDN, DNS or hosting provider: its customer
+# networks and its DNS service's default SOA contact. They count (its own
+# domains use the same services) but are never control evidence, and alone
+# they mark a customer of the service, not the organization's own domain.
+# The same for pointing at its customer-facing services (its shared DNS,
+# mail, SPF or CDN hostnames, which are on the provider lists): every
+# customer's nameservers, MX, www CNAME, SPF include or redirect can point
+# there once the provider's own service domains are verified.
+PROVIDER_KINDS = {"netblock_provider", "soa_provider", "redirect_provider", "namespace_provider", "mx_provider",
+                  "www_provider", "spf_provider"}
 # Mailboxes that belong to a function, not a person: a registration with one
 # at the seed's domain is the organization's own. Anything else at the seed's
 # domain may be an employee's or student's personal registration.
@@ -130,15 +147,15 @@ ROLE_MAILBOX = re.compile(
 # website, registration), so they add up in full, and agreement of several
 # earns a bonus (CORROBORATION_*). A kind missing here is a channel of its own.
 CHANNELS = {
-    "delegation": ("namespace", "ns_set", "ns_set_partial"),
-    "zone": ("soa_rname", "mx_placeholder"),
-    "mail": ("mail_tenant", "mx_host", "namespace_mx", "spf_seed", "spf_shared",
+    "delegation": ("namespace", "namespace_provider", "ns_set", "ns_set_partial"),
+    "zone": ("soa_rname", "soa_provider", "mx_placeholder"),
+    "mail": ("mail_tenant", "mx_host", "namespace_mx", "mx_provider", "spf_seed", "spf_provider", "spf_shared",
              "dmarc_auth", "dmarc_vendor", "dmarc_to_seed"),
-    "hosting": ("netblock", "netblock_former", "namespace_www"),
+    "hosting": ("netblock", "netblock_former", "netblock_provider", "namespace_www", "www_provider"),
     "token": ("token",),
     "certificate": ("cert_link", "ct_cocert", "cert_org", "cert_org_sub", "ct_org_sub", "ct_org_current", "ct_org_historic",
                     "ct_org_acquired", "ct_org_acquired_historic"),
-    "website": ("redirect", "csp_trust", "csp_trust_brand", "csp_trust_one", "analytics",
+    "website": ("redirect", "redirect_provider", "csp_trust", "csp_trust_brand", "csp_trust_one", "analytics",
                 "seed_link", "seed_link_brand", "copyright_org"),
     "registration": ("rdap_org", "rdap_org_sub", "whois_org", "whois_email", "whois_email_person", "whois_email_same", "whois_phone",
                      "whois_street",
@@ -285,10 +302,47 @@ class Scorer:
         # (anchors) besides the seed's. Discovery never runs from them.
         self.attested: set[str] = set()
         self.anchors: list[Fingerprint] = []
+        # The seed is itself a provider (set by the pipeline; None: judge from its names).
+        self.provider_seed: bool | None = None
 
     # ------------------------------------------------------------------ util
+    def _provider_seed(self) -> bool:
+        """The seed is itself a cloud, CDN, DNS, mail or hosting provider: its
+        customers' domains carry its networks and DNS defaults. Decided once
+        per run by the pipeline (provider.detect); without that decision, from
+        the seed organization's names."""
+        if self.provider_seed is not None:
+            return self.provider_seed
+        names = self.core_orgs if self.core_orgs is not None else self.seed.org_names
+        return any(self.data.is_shared_hosting_org(n) for n in names or ())
+
     def _ours(self, domain: str | None, verified: set[str]) -> bool:
         return bool(domain) and (domain == self.seed.fp.domain or domain in verified)
+
+    def _provider_combo(self, ev: list[Evidence]) -> bool:
+        """For a provider seed: DMARC reports addressed to the organization,
+        its brand in the name and its hosting/DNS service, all three. Each is
+        weak alone (anyone can write a DMARC address or a brand into a name,
+        and every customer uses the service), but a customer of the service
+        sends its DMARC reports to itself, not to its provider."""
+        if not self._provider_seed():
+            return False
+        have = {e.kind for e in ev if e.points > 0}
+        return {"dmarc_to_seed", "brand_label"} <= have and bool(have & PROVIDER_KINDS)
+
+    def _service_host(self, host: str) -> bool:
+        """For a provider seed: a host of its customer-facing services (on the
+        shared DNS, managed DNS, shared mail or shared SPF list, or under a
+        common third-party domain other than the seed itself). Every customer
+        of the service points its records at hosts like these."""
+        if not self._provider_seed() or not host:
+            return False
+        data = self.data
+        rd = registrable(host)
+        if rd == self.seed.fp.domain:
+            return False
+        return bool(data.is_shared_dns(host) or data.is_selectable_dns(host) or data.is_shared_mail(host)
+                    or data.is_shared_spf(host) or (rd and rd in data.common_third_party))
 
     def _host_ours(self, host: str, verified: set[str], self_domain: str) -> str | None:
         rd = registrable(host)
@@ -315,9 +369,13 @@ class Scorer:
         # --- redirects ------------------------------------------------------
         hops = chain_domains(fp.web)
         later = [h for h in hops if h != d]
-        ours = [h for h in later if self._ours(h, verified)]
+        ours = [h for h in later if self._ours(h, verified) and not self._service_host(h)]
+        service = [h for h in later if self._ours(h, verified) and self._service_host(h)]
         if ours:
             add("redirect", S, f"redirects to {ours[0]}")
+        elif service:
+            add("redirect_provider", S, f"redirects to {service[0]}, a service the organization runs for its "
+                f"customers (not control evidence)")
         elif later:
             target = later[-1]
             flags["redirect_target"] = target
@@ -335,32 +393,48 @@ class Scorer:
         # Either side of the NS records counts: the registry's delegation to
         # the seed's nameservers, or the set the zone itself publishes. A
         # zone served by the seed's DNS may list a CDN's servers inside it.
-        def under_seed(hosts):
-            return sorted({r for r in (self._host_ours(h, verified, d) for h in hosts)
+        def under_seed(hosts, service=False):
+            return sorted({r for r in (self._host_ours(h, verified, d) for h in hosts
+                                       if self._service_host(h) is service)
                            if r and r not in self.shared_ns_domains})
         ns_ours = under_seed(fp.ns)
         ns_via = ""
         if not ns_ours and fp.delegation_ns:
             ns_ours = under_seed(fp.delegation_ns)
             ns_via = " (registry delegation; the zone lists other nameservers)" if ns_ours else ""
+        # A provider seed's own service hosts (its shared DNS, mail or CDN
+        # hostnames) are where every customer points: counted, not control.
+        ns_service = [] if ns_ours else under_seed([*fp.ns, *fp.delegation_ns], service=True)
         # "localhost.zdp.com" as MX is a placeholder that says "no mail here",
         # copied into many zones; it is not mail service run by the seed. It
         # does show the zone was set up from the seed's DNS template: medium,
         # zone content, never control on its own (a spun-off business may keep
         # the template it was handed).
         mx_ours = sorted({r for r in (self._host_ours(h, verified, d) for h in fp.mx
-                                      if not h.lower().startswith("localhost.")) if r})
+                                      if not h.lower().startswith("localhost.") and not self._service_host(h)) if r})
+        mx_service = sorted({r for r in (self._host_ours(h, verified, d) for h in fp.mx
+                                         if self._service_host(h)) if r})
         mx_placeholder = sorted({r for r in (self._host_ours(h, verified, d) for h in fp.mx
                                              if h.lower().startswith("localhost.")) if r})
-        cn_ours = sorted({r for r in (self._host_ours(h, verified, d) for h in fp.www_cname) if r})
+        cn_ours = sorted({r for r in (self._host_ours(h, verified, d) for h in fp.www_cname
+                                      if not self._service_host(h)) if r})
+        cn_service = sorted({r for r in (self._host_ours(h, verified, d) for h in fp.www_cname
+                                         if self._service_host(h)) if r})
+        nc = " (the organization's service for its customers; not control evidence)"
         if ns_ours:
             add("namespace", S, f"nameservers under {ns_ours[0]}{ns_via}")
+        elif ns_service:
+            add("namespace_provider", S, f"nameservers under {ns_service[0]}{nc}")
         if mx_ours:
             add("namespace_mx", S, f"MX under {mx_ours[0]}")
         elif mx_placeholder:
             add("mx_placeholder", M, f"MX placeholder localhost.{mx_placeholder[0]}: zone set up from its DNS template")
+        elif mx_service:
+            add("mx_provider", S, f"MX under {mx_service[0]}{nc}")
         if cn_ours:
             add("namespace_www", S, f"www CNAME to {cn_ours[0]}")
+        elif cn_service:
+            add("www_provider", S, f"www CNAME to {cn_service[0]}{nc}")
 
         # --- nameserver set ---------------------------------------------------
         seed_ns, cand_ns = set(seed.ns), set(fp.ns)
@@ -401,6 +475,16 @@ class Scorer:
             om = any_match(nb.org, self.seed.org_names) if nb.org else None
             same_handle = any(nb.handle and nb.handle == s.handle and nb.start == s.start for s in self.seed.netblocks)
             infra = any_match(nb.org, self.seed.infra_orgs) if nb.org else None
+            if om and data.is_shared_hosting_net(nb):
+                # The seed is itself a cloud, CDN or hosting provider, and this
+                # is one of the networks it rents to customers: every customer
+                # site sits in a network registered to the seed's organization,
+                # so the address alone says nothing about who runs the domain.
+                # It counts like any network match but is not control evidence:
+                # with nothing else, the domain is a customer (see classify()).
+                add("netblock_provider", S, f"IP in {nb.label()}, a network the organization's cloud or "
+                    f"hosting service shares with its customers (not control evidence)")
+                break
             if om:
                 add("netblock", S, f"IP in {nb.label()}")
                 break
@@ -525,9 +609,13 @@ class Scorer:
             add("analytics", M, f"same analytics/tag ID {sorted(ids)[0]}")
 
         # --- SPF ------------------------------------------------------------------
-        spf_ours = [i for i in fp.spf_includes if self._host_ours(i, verified, d)]
+        spf_ours = [i for i in fp.spf_includes if self._host_ours(i, verified, d) and not self._service_host(i)]
+        spf_service = [i for i in fp.spf_includes if self._host_ours(i, verified, d) and self._service_host(i)]
         if spf_ours:
             add("spf_seed", M, f"SPF includes {spf_ours[0]}")
+        elif spf_service:
+            add("spf_provider", M, f"SPF includes {spf_service[0]}, the organization's mail service for its "
+                f"customers (not control evidence)")
         else:
             common = [
                 i for i in set(seed.spf_includes) & set(fp.spf_includes)
@@ -539,7 +627,15 @@ class Scorer:
         # --- SOA ------------------------------------------------------------------
         rd = rname_domain(fp.soa_rname)
         if rd and rd != d and self._ours(rd, verified):
-            add("soa_rname", M, f"SOA contact is at {rd}")
+            if self._provider_seed() and fp.ns and all(
+                    data.is_shared_dns(h) or data.is_selectable_dns(h) for h in fp.ns):
+                # The seed runs a managed DNS service, which writes its own
+                # hostmaster address into every customer zone's SOA.
+                # Counted, but not control evidence (see classify()).
+                add("soa_provider", M, f"SOA contact is at {rd}, the default the organization's DNS service "
+                    f"gives every customer zone (not control evidence)")
+            else:
+                add("soa_rname", M, f"SOA contact is at {rd}")
 
         # --- registration -----------------------------------------------------------
         sr, cr = seed.rdap, fp.rdap
@@ -880,11 +976,44 @@ class Scorer:
         raw = sum(e.points for e in ev)
         score = max(0, min(100, raw))
 
+        provider_combo = self._provider_combo(ev)
+        if provider_combo:
+            ev.append(Evidence("provider_combo", Strength.INFO, 0,
+                               "DMARC reports to the organization + its brand in the name + its hosting/DNS service: "
+                               "together control evidence (a customer sends its DMARC reports elsewhere)"))
+        elif self._provider_seed() and any(e.kind in PROVIDER_KINDS and e.points > 0 for e in ev) and not any(
+                e.points > 0 and e.kind not in PROVIDER_KINDS | {"brand_label", "corroboration"}
+                and (e.strength is not Strength.WEAK or e.kind == "dmarc_to_seed") for e in ev):
+            # Only the provider's network, its DNS service's default SOA
+            # contact or its other customer-facing services link the domain to
+            # the seed (plus, at most, weak hints such as one trusted CSP
+            # source): every customer of the service has those. Something the
+            # organization itself sets up (a redirect, a token, its
+            # certificate or registration, DMARC reports to it) is needed.
+            ev.append(Evidence("provider_customer", Strength.INFO, 0,
+                               "only the organization's hosting/DNS service links it (a customer of the service)"))
+            return min(score, self.review - 1), Classification.REJECTED, status
+
         if flags["parked"]:
             # Parked yet registered like the seed (e.g. a defensive registration
             # pointed at a marketplace) → a human should look; otherwise reject.
             if flags["registration_match"] or infra:
                 return max(min(score, self.high - 1), self.review), Classification.REVIEW, status
+            return min(score, self.review - 1), Classification.REJECTED, status
+
+        foreign = any(e.kind == "foreign_redirect" for e in ev) and flags["redirect_target"]
+        if (flags["different_org"] or foreign) and self._provider_seed() and any(
+                e.kind in PROVIDER_KINDS and e.points > 0 for e in ev) and not any(
+                e.kind in CONTROL_KINDS and e.points > 0 for e in ev) and "provider_combo" not in {e.kind for e in ev}:
+            # Negative evidence on a provider seed's candidate linked only by
+            # the provider's services (plus website references or registration
+            # hints): registered or certified to another organization, or its
+            # site redirects to an unrelated organization's. A customer of the
+            # service, not the provider's own domain.
+            why = (f"names another organization ({flags['different_org']})" if flags["different_org"]
+                   else f"redirects to unrelated {flags['redirect_target']}")
+            ev.append(Evidence("provider_customer", Strength.INFO, 0,
+                               f"{why}, and only the organization's services link it (a customer of the service)"))
             return min(score, self.review - 1), Classification.REJECTED, status
 
         if flags["different_org"] and len(infra) < 2:
@@ -897,6 +1026,8 @@ class Scorer:
             return min(score, self.review - 1), Classification.REJECTED, status
 
         control_kinds = {e.kind for e in ev if e.kind in CONTROL_KINDS and e.points > 0}
+        if provider_combo:
+            control_kinds.add("provider_combo")
         control = bool(control_kinds)
         if control_kinds == {"redirect"} and not any(
                 e.points > 0 and channel_of(e.kind) not in ("website", "name", "corroboration") for e in ev):

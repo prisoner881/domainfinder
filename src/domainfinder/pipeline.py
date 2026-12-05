@@ -22,6 +22,8 @@ from .http import Http
 from .models import Candidate, Classification, Fingerprint, Result
 from .orgnames import any_match as any_match_name
 from .orgnames import is_meaningful, same_org
+from .provider import CURRENT as PROVIDER
+from .provider import detect as provider_detect
 from .rootcheck import RootCheck, check_root
 from .sources import ALL_SOURCES, Source, SourceContext
 from .sources.crtsh import collect_org_hits, crtsh_json, seed_org_from_ct
@@ -199,11 +201,13 @@ async def run(
     db = (CrtshDb(limit=settings.crtsh_db_limit, search_timeout=settings.crtsh_db_timeout)
           if settings.crtsh_db else None)
     token = CURRENT.set(db)
+    ptoken = PROVIDER.set(None)  # decided once the seed's organization is known
     try:
         return await _run(seed, supplied, settings, collectors, user_orgs or [], extra_brands or [], only_sources,
                           skip_sources or [], extra_candidates or [], imported_candidates or [],
                           import_notes or [], max_candidates, progress, attested or [])
     finally:
+        PROVIDER.reset(ptoken)
         CURRENT.reset(token)
         if db is not None:
             await db.aclose()
@@ -304,8 +308,15 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
         else:
             gleif_note = f"gleif: not used ({why})"
 
+    # A seed that is itself a cloud, DNS, mail or hosting provider: its own
+    # service domains are on the lists that keep other seeds' candidates
+    # clean, and its customers carry its networks and DNS defaults.
+    provider = provider_detect(seed_fp, org_names)
+    PROVIDER.set(provider)
     ctx = SourceContext(seed=seed_fp, settings=settings, collectors=collectors,
                         org_names=org_names, brand_labels=brand_labels)
+    if provider.active:
+        ctx.notes.append(provider.note())
     if tls_note:
         ctx.notes.append(tls_note)
     if copyright_note:
@@ -452,6 +463,7 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
         ctx.notes.append(f"org: {parent!r} is the .gov registrant for every agency under it, not the seed's own "
                          f"name; a domain naming it is neither counted for nor against the seed")
     scorer.core_orgs = list(org_names)
+    scorer.provider_seed = provider.active
     scorer.anchors = [fp for fp, _ in items if fp.domain in attested_set and fp.registered is not False]
     results = score_all(scorer, items)
     results = await complete_delegations(collectors, scorer, items, results, tick)

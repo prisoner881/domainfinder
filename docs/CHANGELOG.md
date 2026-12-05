@@ -5,6 +5,54 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.17 — 2026-12-04
+
+Found by a trial on a cloud provider's own seed.
+
+### Fixed
+- **A provider seed's customers are no longer counted as its own domains.**
+  A seed is a *provider seed* when its organization's own name is on the
+  shared-hosting list, or its domain is on the common third-party, shared
+  DNS, managed DNS or shared mail list (decided once per run; the report
+  says so). Every customer of such a provider sits in a network registered
+  to it, and its managed DNS writes the provider's hostmaster address into
+  every customer zone's SOA, which made unrelated customers owned (80 =
+  netblock 50 + SOA contact 25 + bonus). Now those two signals are their own
+  kinds, `netblock_provider` (strong, 50) and `soa_provider` (medium, 25, on
+  a candidate whose nameservers are all shared or managed DNS). They count as
+  before but are never control evidence, and a candidate with no positive
+  evidence besides them, its brand in the name and the corroboration bonus is
+  rejected (`provider_customer`), as is one whose only other positive
+  evidence is weak (one trusted CSP source, a brand-protection registrar),
+  except DMARC reports to the seed. Negative evidence decides the rest: a
+  candidate linked only by the provider's services, with no control evidence,
+  that is registered or certified to another organization or whose site
+  redirects to an unrelated organization's is rejected too. With control
+  evidence of its own (redirect, token, certificate, registration, mail) it
+  is owned as before; with other positive evidence only, review at most. Seeds that are not providers are
+  unaffected.
+- **Pointing at a provider seed's customer-facing services is provider
+  evidence too.** Once its own service domains are verified (its managed DNS,
+  mail or CDN hostnames), every customer's nameservers, MX, www CNAME, SPF
+  include or redirect pointing there would read as "under the seed". For a
+  provider seed, such a match on a host on the shared DNS, managed DNS,
+  shared mail or shared SPF list, or under a common third-party domain other
+  than the seed, is `namespace_provider`, `mx_provider`, `www_provider`,
+  `spf_provider` or `redirect_provider`: same weight, not control evidence.
+- **DMARC reports to the seed + the brand in the name + the provider's
+  service count together as control** for a provider seed
+  (`provider_combo`): a customer of the service sends its DMARC reports to
+  itself, not to its provider. Any two of the three do not.
+
+### Added
+- **A provider seed's own service domains are candidates.** The common
+  third-party list no longer drops, for a provider seed, a domain whose label
+  contains a provider keyword (the shared-hosting entry its name matched, or
+  its own label) or that its own NS, MX, SPF, CSP or certificate names. Other
+  listed domains stay dropped.
+- **`provider-infra` source:** for a provider seed, the domains of its own NS,
+  MX and SPF hosts that are on the provider lists (at most 20).
+
 ## 1.9.16 — 2026-12-01
 
 Found by the research-based audit (Bank of America, sector 52; Grainger, sector 42).
