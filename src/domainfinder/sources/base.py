@@ -93,11 +93,18 @@ def make_candidates(domains, source: str, seed: str, note: str = "") -> list[Can
     from ..data import load as load_data
     from ..domains import registrable
 
+    from ..provider import CURRENT as PROVIDER
+
     skip = load_data().common_third_party
+    prov = PROVIDER.get()
     out: dict[str, Candidate] = {}
     for d in domains:
         rd = registrable(d)
-        if not rd or rd == seed or rd in skip:
+        if not rd or rd == seed:
+            continue
+        if rd in skip and not (prov and prov.keeps(rd)):
+            # A provider seed keeps its own service domains (named for it, or
+            # referenced by its own DNS, mail, CSP or certificate).
             continue
         c = out.setdefault(rd, Candidate(domain=rd))
         c.add_source(source, note)

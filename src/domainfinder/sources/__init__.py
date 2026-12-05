@@ -8,6 +8,7 @@ from .crtsh import CrtshDomainSource, CrtshOrgSource
 from .edgar import EdgarSource
 from .links import SeedLinkSource
 from .paid import DomainToolsSource, SecurityTrailsSource
+from .provider_infra import ProviderInfraSource
 from .whoisxml import WhoisXmlSource
 from .wikidata import WikidataSource
 from .reverse_ns import HackerTargetReverseIpSource, HackerTargetSource, ViewDnsSource
@@ -18,6 +19,7 @@ ALL_SOURCES: list[type[Source]] = [
     CcTldSource,
     GTldSource,
     SeedLinkSource,
+    ProviderInfraSource,
     EdgarSource,
     WikidataSource,
     HackerTargetSource,

@@ -1,6 +1,6 @@
 # domainfinder: project handoff
 
-As of 2026-12-01 (release 1.9.16). This document is for whoever picks up
+As of 2026-12-04 (release 1.9.17). This document is for whoever picks up
 development next: a new Claude Code session, a cloud session or a person. Read
 it once in full, then use it as a reference alongside [README.md](README.md)
 (behavior) and [CHANGELOG.md](CHANGELOG.md) (every change).
@@ -18,7 +18,7 @@ repository on the maintainer's machine.
 |---|---|
 | What | **domainfinder**: a Python CLI. Give it one root domain, and it lists the other domains the same organization owns or operates, each with a score and its evidence. |
 | Repository | `prisoner881/domainfinder`, public, MIT license. Changes go straight to `main`. |
-| Released version | 1.9.16 |
+| Released version | 1.9.17 |
 | Language / deps | Python ≥ 3.11: httpx, dnspython, tldextract, cryptography, rich, python-dotenv, idna, psycopg (crt.sh's public database). Dev: pytest, respx. |
 | Size | About 7,600 lines in `src/`; about 400 offline tests |
 | Current activity | The validation run of about 100 companies across all 20 NAICS sectors is complete and audited (section 7). No open fixes; remaining gaps are accepted. |
@@ -69,7 +69,7 @@ repository on the maintainer's machine.
   and `tests/test_cli.py` asserts it.
 - **Every code change** updates `docs/CHANGELOG.md` and the README where
   behavior changes, and adds tests in `tests/test_v<version>.py`
-  (`test_v1916.py` for 1.9.16).
+  (`test_v1917.py` for 1.9.17).
 - **No real company names in the repository** (docs, code, tests, commit
   messages). Use the fictional "Zyntara Data Processing, Inc." / `zdp.com`
   and generic descriptions ("a payments processor"). Infrastructure providers
@@ -115,6 +115,7 @@ seed domain
 | `models.py` | Fingerprint, Evidence, Result, Classification, RdapInfo, CertInfo, WebInfo, Netblock |
 | `orgnames.py` | Name normalization, `same_org` / `any_match`, `brand_fit` / `org_fits_brand`, placeholder names |
 | `rootcheck.py` | Is the supplied domain the organization's real root (parked, held, redirecting)? |
+| `provider.py` | Provider seeds (1.9.17): the trigger, provider keywords, listed domains kept as candidates, the seed's own provider-listed infrastructure |
 | `report.py` | Table, CSV, JSON, banners |
 | `dns.py` | System resolver with DNS-over-HTTPS fallback; answers cached for the record's TTL |
 | `http.py` | httpx client: per-host rate limits, retries, cache, stale fallback, safe redirect handling |
@@ -323,6 +324,20 @@ EOF
   change, and "nameservers under the seed" counts from either the delegation
   or the zone's own NS set; a registry answering without a referral no longer
   counts towards disabling direct DNS.
+- **1.9.17:** provider seeds (organization name on the shared-hosting list,
+  or domain on a provider list; `provider.py`). Their customer networks
+  (`netblock_provider`) and DNS service's default SOA contact
+  (`soa_provider`), and records pointing at its customer-facing service
+  hosts (`*_provider`), count but are not control evidence; a candidate with
+  nothing else (or only weak hints), or with negative evidence (another
+  organization's registrant or certificate, a redirect to an unrelated
+  organization) and no control evidence, is rejected (`provider_customer`). DMARC to the seed + brand +
+  provider evidence together is control (`provider_combo`; owner's decision
+  2026-12-05). Their own listed service
+  domains are kept as candidates, and `provider-infra` adds the domains of
+  their NS/MX/SPF hosts. Reverse NS / reverse IP are still skipped on their
+  shared infrastructure, so a service domain named for neither the provider
+  nor anything the seed references is only found with `--candidate`.
 
 ---
 
@@ -372,6 +387,11 @@ EOF
   But a JV site still using a certificate in the parent brand's own name can
   come out owned: nothing visible on the domain tells a JV from a subsidiary,
   so there is no reliable rule. Accepted (maintainer decision).
+- **Provider seeds' unnamed service domains.** A provider's service domain
+  that neither carries its name nor appears in the seed's own NS, MX, SPF,
+  CSP or certificate (a short product brand) is found only with
+  `--candidate`. Its registry/NIC pages that only redirect and sit on its
+  network are rejected like customers' sites.
 - **Seeds that expose no organization name** (privacy WHOIS, a certificate
   without `O=`, CDN DNS and hosting, no mail, homepage blocked to automated
   requests) find nothing. The remedy is the user passing `--org`; even then
@@ -383,7 +403,7 @@ EOF
 
 ## 8. Open work
 
-Nothing is in development. 1.9.16 is released and installed.
+Nothing is in development. 1.9.17 is released.
 
 ### Backlog (design first, not built; low value, optional)
 - **DMARC reporting mailbox:** a per-account DMARC `rua` mailbox as strong
@@ -399,6 +419,14 @@ Nothing is in development. 1.9.16 is released and installed.
 - **The parent-shares-IT gap.**
 - **Count the seed's SOA contact** toward the two-infrastructure override for
   different-organization registrants.
+- **Provider seeds, next step ("fix C"):** find a provider's service domains
+  that its own records don't name, from certificates in CT logs issued to its
+  organization for names on its own networks, or from its homepage's product
+  links, without pulling in customers. Measure on several provider seeds.
+- **Tooling:** `.local-tools/watchdog.py` (outside git) watches ad-hoc trial
+  runs: restarts a stalled run once, logs external-service failures
+  (`adhoc/watchdog.log`, heartbeat in `adhoc/watchdog.status`; stop with
+  `touch adhoc/watchdog.stop`).
 
 ---
 
