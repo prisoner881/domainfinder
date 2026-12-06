@@ -97,6 +97,16 @@ def ex21_from_index(page: str) -> list[str]:
     return out
 
 
+# EDGAR's conformed names carry a state or status tag after a slash:
+# "EXAMPLE CORP /DE/", "EXAMPLE INC/MN", "EXAMPLE CORP /NEW/", "EXAMPLE PLC/ADR".
+SEC_TAG = re.compile(r"\s*/\s*[A-Za-z]{0,4}\s*/?\s*$")
+
+
+def sec_title(title: str) -> str:
+    """An EDGAR company title without its trailing state/status tag."""
+    return SEC_TAG.sub("", title or "").strip()
+
+
 def guesses(name: str) -> list[str]:
     toks = normalize(name).split()
     if not toks or len(toks) > 3:
@@ -126,7 +136,7 @@ class EdgarSource(Source):
         cik = None
         try:
             for row in r.json().values():
-                if any(same_org(row.get("title", ""), o) for o in ctx.org_names):
+                if any(same_org(sec_title(row.get("title", "")), o) for o in ctx.org_names):
                     cik = int(row["cik_str"])
                     break
         except (ValueError, KeyError, AttributeError):

@@ -10,6 +10,7 @@ from ..data import load as load_data
 from ..domains import registrable
 from ..http import json_answer
 from ..models import Candidate
+from ..orgnames import any_match
 from .base import Source, SourceContext, make_candidates
 
 log = logging.getLogger(__name__)
@@ -17,6 +18,10 @@ TTL = 7 * 86400
 # A nameserver host serving at least this many domains is shared DNS
 # infrastructure (a DNS provider, possibly the seed's own DNS service).
 SHARED_NS_COUNT = 200
+# A capped list whose answered domains carry the seed's NS set at least this
+# often (with at least this many answers) is a managed-DNS pool too.
+POOL_SHARE = 0.25
+POOL_MIN_ANSWERED = 40
 # HackerTarget's free tier answers at most this many domains per query,
 # alphabetically: a full list is a truncated one.
 HT_CAP = 500
@@ -63,7 +68,8 @@ def combine(results: list[set[str]], how: str) -> set[str]:
 
 
 async def same_ns_set(ctx: SourceContext, domains: list[str], min_jaccard: float = 0.5,
-                      concurrency: int = 20, attempts: int = 3, pause: float = 2.0) -> set[str]:
+                      concurrency: int = 20, attempts: int = 3, pause: float = 2.0,
+                      stats: dict | None = None) -> set[str]:
     """The domains whose delegated NS set overlaps the seed's by at least
     `min_jaccard`, and whose zone names the same administrator as the seed's
     (SOA contact under the same domain). A managed-DNS pool can hand one
@@ -92,6 +98,8 @@ async def same_ns_set(ctx: SourceContext, domains: list[str], min_jaccard: float
 
     async def check(d: str) -> str | None:
         ans = await ask(d, "NS")
+        if stats is not None and ans.status != "error":
+            stats["answered"] = stats.get("answered", 0) + 1
         ns = {h.lower().rstrip(".") for h in ans.records}
         if not (ns and seed_ns and len(ns & seed_ns) / len(ns | seed_ns) >= min_jaccard):
             return None
@@ -104,6 +112,18 @@ async def same_ns_set(ctx: SourceContext, domains: list[str], min_jaccard: float
         return d
 
     return {d for d in await asyncio.gather(*(check(d) for d in domains)) if d}
+
+
+def provider_admin(ctx: SourceContext) -> bool:
+    """The seed's SOA contact is its DNS provider's default (under the
+    nameservers' own domain, or a DNS provider's), not the organization's."""
+    from ..collectors.dnsinfo import rname_domain
+
+    admin = rname_domain((ctx.seed.soa_rname or "").lower().rstrip("."))
+    if not admin or admin == ctx.seed.domain:
+        return False
+    data = load_data()
+    return admin in {registrable(h) for h in ctx.seed.ns} or data.is_shared_dns(admin) or data.is_selectable_dns(admin)
 
 
 def hackertarget_error(body: str) -> bool:
@@ -147,6 +167,7 @@ class HackerTargetSource(Source):
                 # Not the seed's own nameserver: a DNS service shared by many
                 # unrelated domains. Don't pull them in; tell the scorer.
                 ctx.shared_ns_domains.add(registrable(h) or h)
+                ctx.shared_ns_lists.setdefault(registrable(h) or h, (h, found))
                 ctx.notes.append(f"hackertarget: {h} serves {len(found)}+ domains: treated as shared DNS "
                                  f"infrastructure ({registrable(h)}), its domains not used as candidates")
                 continue
@@ -163,9 +184,27 @@ class HackerTargetSource(Source):
             # domain instead and keep those whose own NS set matches the seed's
             # (the scorer's lowest bar), so other tenants of the pool drop out.
             pool = sorted(combine(results, "union") - {ctx.seed.domain})
-            doms = await same_ns_set(ctx, pool)
+            stats: dict = {}
+            doms = await same_ns_set(ctx, pool, stats=stats)
+            answered = stats.get("answered", 0)
             ctx.notes.append(f"hackertarget: {len(doms)} of {len(pool)} listed domains have the seed's NS set "
-                             f"and zone administrator (lists capped, checked by DNS)")
+                             f"and zone administrator (lists capped, checked by DNS; {answered} answered)")
+            # The lists are capped, so the count is a lower bound; and a
+            # lookup that fails is not a non-match. A large share of the
+            # domains that did answer carrying the seed's very set is as
+            # telling as the absolute count.
+            share = len(doms) / answered if answered else 0.0
+            pooled = len(doms) >= SHARED_NS_COUNT or (answered >= POOL_MIN_ANSWERED and share >= POOL_SHARE)
+            if pooled and provider_admin(ctx):
+                # The zone administrator is the DNS provider's default, so it
+                # does not tell customers apart, and hundreds of domains carry
+                # the very same set: the provider hands this set to all of
+                # them. Not the organization's own registrations.
+                ctx.ns_set_pooled = True
+                ctx.notes.append(f"hackertarget: the seed's whole NS set and its provider-default zone administrator "
+                                 f"are shared by {len(doms)}+ domains: a managed-DNS pool; its domains are not "
+                                 f"used as candidates and a matching NS set is not evidence")
+                doms = set()
         else:
             doms = combine(results, how)
             ctx.notes.append(f"hackertarget: {len(doms)} domains share NS ({how} of {len(results)} host(s))")
@@ -185,8 +224,6 @@ async def ns_on_own_network(ctx: SourceContext, host: str) -> bool:
     """The nameserver's address is in a netblock registered to the seed's
     organization (by name, or the organization of the seed's own non-shared
     netblock): self-hosted DNS. CDN, cloud and hosting networks never count."""
-    from ..orgnames import any_match
-
     data = load_data()
     own_orgs = [n.org for n in ctx.seed.netblocks
                 if n.org and not data.is_shared_hosting_net(n) and not CDN_NETBLOCK.search(f"{n.name} {n.org}")]
@@ -207,11 +244,13 @@ async def ns_on_own_network(ctx: SourceContext, host: str) -> bool:
     return False
 
 
-def own_addresses(fp, limit: int = REVERSE_IP_MAX_ADDRESSES) -> list[str]:
+def own_addresses(fp, limit: int = REVERSE_IP_MAX_ADDRESSES, orgs=()) -> list[str]:
     """A domain's IPv4 addresses worth a reverse-IP lookup: in a netblock
     registered to an organization of its own, not to a CDN, cloud or hosting
     provider (their addresses front unrelated customers and rotate). An
-    address whose netblock is unknown is not used."""
+    address whose netblock is unknown is not used. A network named after a
+    carrier but registered to the organization itself (`orgs`) is a block
+    the carrier reassigned to it: its own."""
     data = load_data()
     out = []
     for ip in fp.a:
@@ -220,7 +259,10 @@ def own_addresses(fp, limit: int = REVERSE_IP_MAX_ADDRESSES) -> list[str]:
         except ValueError:
             continue
         nb = next((n for n in fp.netblocks if n.cidr and _contains(n.cidr, addr)), None)
-        if nb is None or CDN_NETBLOCK.search(f"{nb.name} {nb.org}") or data.is_shared_hosting_net(nb):
+        if nb is None or CDN_NETBLOCK.search(f"{nb.name} {nb.org}"):
+            continue
+        if data.is_shared_hosting_net(nb) and not (
+                orgs and nb.org and not data.is_shared_hosting_org(nb.org) and any_match(nb.org, orgs)):
             continue
         out.append(ip)
     return out[:limit]
@@ -245,6 +287,32 @@ async def reverse_ip(http, ips: list[str], notes: list[str], label: str = "hacke
             continue
         for d in found:
             out.setdefault(d, ip)
+    return out
+
+
+# The organization's own nameservers serve its own zones; a host that serves
+# more than this is a DNS service for others.
+OWN_NS_MAX = 100
+OWN_NS_MAX_HOSTS = 2
+
+
+async def reverse_ns(http, hosts: list[str], notes: list[str], label: str = "hackertarget-ns") -> dict[str, str]:
+    """Registrable domains HackerTarget lists as delegated to each host
+    ({domain: host}), leaving out hosts that serve OWN_NS_MAX or more."""
+    out: dict[str, str] = {}
+    for h in hosts:
+        r = await http.get("https://api.hackertarget.com/findshareddns/", params={"q": h}, ttl=TTL,
+                           retries=1, valid=lambda resp: not hackertarget_error(resp.text))
+        body = r.text.strip()
+        if not r.ok or hackertarget_error(body):
+            notes.append(f"{label}: {h}: {body[:80] or r.status}")
+            break
+        found = {d for d in (registrable(x.strip()) for x in body.splitlines()) if d}
+        if len(found) >= OWN_NS_MAX:
+            notes.append(f"{label}: {h} serves {len(found)}+ domains: a DNS service, not used")
+            continue
+        for d in found:
+            out.setdefault(d, h)
     return out
 
 

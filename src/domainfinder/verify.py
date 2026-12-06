@@ -7,6 +7,7 @@ classification rules are in classify().
 
 from __future__ import annotations
 
+import datetime
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
@@ -17,6 +18,7 @@ from .collectors.dnsinfo import rname_domain
 from .collectors.web import chain_domains, own_page
 from .data import load as load_data
 from .domains import is_subdomain_of, label, registrable
+from .entra import tenant_in_url
 from .models import Candidate, Classification, Evidence, Fingerprint, Netblock, Result, Strength
 from .orgnames import any_match, is_meaningful, normalize, same_org
 from .sources.base import CtOrgHit
@@ -56,6 +58,7 @@ WEIGHTS = {
     "ct_org_acquired": 25,
     "ct_org_acquired_historic": 5,
     "analytics": 25,
+    "sso_tenant": 50,
     "spf_seed": 35,
     "spf_shared": 20,
     "soa_rname": 25,
@@ -88,7 +91,7 @@ WEIGHTS = {
 }
 # Strong evidence that comes from shared *infrastructure* (vs. paperwork).
 INFRA_KINDS = {"redirect", "namespace", "namespace_mx", "namespace_www", "ns_set", "mail_tenant", "mx_host", "netblock", "token", "cert_link",
-               "ct_cocert", "dmarc_auth"}
+               "ct_cocert", "dmarc_auth", "sso_tenant"}
 # Evidence that the organization controls the domain today: something its
 # operator has to set up and an outsider cannot (DNS zone, mail tenant, IP
 # space, verification token, certificates issued to the organization for the
@@ -152,7 +155,7 @@ CHANNELS = {
     "mail": ("mail_tenant", "mx_host", "namespace_mx", "mx_provider", "spf_seed", "spf_provider", "spf_shared",
              "dmarc_auth", "dmarc_vendor", "dmarc_to_seed"),
     "hosting": ("netblock", "netblock_former", "netblock_provider", "namespace_www", "www_provider"),
-    "token": ("token",),
+    "token": ("token", "sso_tenant"),
     "certificate": ("cert_link", "ct_cocert", "cert_org", "cert_org_sub", "ct_org_sub", "ct_org_current", "ct_org_historic",
                     "ct_org_acquired", "ct_org_acquired_historic"),
     "website": ("redirect", "redirect_provider", "csp_trust", "csp_trust_brand", "csp_trust_one", "analytics",
@@ -267,6 +270,16 @@ def foreign_government_suffix(domain: str, seed: str) -> str:
     return sfx if suffix(seed) != sfx else ""
 
 
+
+def registered_years(fp: Fingerprint) -> float:
+    """Years since the domain's registry registration date; 0 when unknown."""
+    created = (fp.rdap.created if fp.rdap else "") or ""
+    try:
+        d = datetime.date.fromisoformat(created[:10])
+    except ValueError:
+        return 0.0
+    return (datetime.date.today() - d).days / 365.25
+
 class Scorer:
     def __init__(
         self,
@@ -292,6 +305,18 @@ class Scorer:
         # department): neither the seed's nor another's.
         self.parent_orgs: list[str] = []
         self.shared_ns_domains = set(shared_ns_domains or ())
+        # Owned domains whose nameservers serve hundreds of domains: the
+        # organization's in-house DNS, which may also host others' zones.
+        self.inhouse_ns: set[str] = set()
+        # Owned domains whose nameservers mostly serve zones registered to
+        # other organizations (a hosting business the organization owns):
+        # delegation there needs a second tie, like in-house DNS.
+        self.hosting_ns: set[str] = set()
+        # The seed's Microsoft Entra tenant ID(s): a site that signs visitors
+        # in to it is an application the organization registered.
+        self.seed_tenants: set[str] = set()
+        # domain -> registrar, for every fingerprinted domain (score_all).
+        self.registrar_of: dict[str, str] = {}
         self.ct_cocerts = ct_cocerts or {}
         self.data = load_data()
         # public-key fingerprint → domain, for verified domains' certificates
@@ -371,6 +396,10 @@ class Scorer:
         later = [h for h in hops if h != d]
         ours = [h for h in later if self._ours(h, verified) and not self._service_host(h)]
         service = [h for h in later if self._ours(h, verified) and self._service_host(h)]
+        tenant = next((t for t in (tenant_in_url(u) for u in [*fp.web.chain, fp.web.final_url]) if t), "")
+        sso = bool(tenant and tenant in self.seed_tenants)
+        if sso:
+            add("sso_tenant", S, f"sign-in goes to the organization's own Microsoft Entra tenant ({tenant})")
         if ours:
             add("redirect", S, f"redirects to {ours[0]}")
         elif service:
@@ -386,6 +415,8 @@ class Scorer:
                 # their own site: a holding signal, not an unrelated company.
                 flags["registrar_redirect"] = target
                 add("registrar_redirect", I, f"redirects to its registrar's own site ({target}): registered, unused", 0)
+            elif sso:
+                pass  # the organization's own sign-in page, not an unrelated site
             else:
                 add("foreign_redirect", N, f"redirects to unrelated {target}")
 
@@ -423,6 +454,9 @@ class Scorer:
         nc = " (the organization's service for its customers; not control evidence)"
         if ns_ours:
             add("namespace", S, f"nameservers under {ns_ours[0]}{ns_via}")
+            flags["ns_domain"] = ns_ours[0]
+            if ns_ours[0] in self.inhouse_ns or ns_ours[0] in self.hosting_ns:
+                flags["ns_inhouse"] = ns_ours[0]
         elif ns_service:
             add("namespace_provider", S, f"nameservers under {ns_service[0]}{nc}")
         if mx_ours:
@@ -448,7 +482,7 @@ class Scorer:
             sel = {h for h in inter if data.is_selectable_dns(h)} | pooled
             if self.seed.ns_shared_override:
                 if inter:
-                    add("ns_shared", I, "NS set is used by very many domains (paid source); ignored", 0)
+                    add("ns_shared", I, "NS set is used by very many domains (a shared managed-DNS set); ignored", 0)
             elif own and j >= 0.5:
                 add("ns_set", S, f"same dedicated nameservers ({len(inter)}/{len(seed_ns)} shared, e.g. {sorted(own)[0]})")
             elif len(sel) >= 3 and j >= 0.75:
@@ -523,6 +557,13 @@ class Scorer:
             elif any_match(fp.cert.subject_org, self.former_orgs):
                 add("former_org", I, f"TLS certificate O={fp.cert.subject_org} is a former name of the "
                     f"organization; not counted either way", 0)
+            elif not cert_covers(fp.cert, d):
+                # The server at the domain's address presents a certificate
+                # for other names (a recycled cloud address, a default or
+                # self-signed certificate): it says who runs that server, not
+                # who owns this domain.
+                add("cert_elsewhere", I, f"TLS certificate issued to {fp.cert.subject_org} is not valid for {d} "
+                    f"(another site on the same server); not counted", 0)
             elif not data.is_shared_hosting_org(fp.cert.subject_org):
                 flags["different_org"] = flags["different_org"] or fp.cert.subject_org
                 add("different_org_cert", N, f"TLS certificate issued to {fp.cert.subject_org}")
@@ -651,6 +692,11 @@ class Scorer:
             and not data.is_proxy_registrant(cr.registrant_org, cr.registrar)
         )
         brand_registrar = self.data.is_brand_registrar(cr.registrar)
+        region_comparable = (
+            bool(sr.region_key() and cr.region_key())
+            and not data.is_proxy_registrant(sr.registrant_org, sr.registrar)
+            and not data.is_proxy_registrant(cr.registrant_org, cr.registrar)
+        )
         holder = self.data.holding_registrar(fp.a, fp.ns)
         registrar_inferred = False
         if not cr.registrar and holder and holder in normalize(sr.registrar).split() and self.data.is_brand_registrar(sr.registrar):
@@ -658,6 +704,18 @@ class Scorer:
             # parked on the holding infrastructure of the seed's own
             # brand-protection registrar, which serves only its clients.
             same_registrar = brand_registrar = registrar_inferred = True
+        ns_reg = self.registrar_of.get(flags.get("ns_domain", ""), "")
+        if (cr.registrar and sr.registrar and not same_registrar and not brand_registrar
+                and self.data.is_brand_registrar(sr.registrar) and len(d.rsplit(".", 1)[-1]) > 2
+                and not (ns_reg and normalize(ns_reg) == normalize(cr.registrar))):
+            # The seed keeps its domains at a brand-protection registrar; this
+            # gTLD domain sits at a retail registrar under another account, and
+            # not at the registrar of the owned domain its nameservers are
+            # under (an acquired business keeps its own registrar for all of
+            # its domains).
+            # (A ccTLD is often held through the registry or a local agent the
+            # corporate registrar uses, under names it does not recognize.)
+            flags["retail_registrar"] = cr.registrar
         if same_registrar and same_region:
             flags["registration_match"] = True
             if brand_registrar:
@@ -667,9 +725,10 @@ class Scorer:
 
         held_infra = self.data.is_held(fp.a, fp.aaaa, fp.mx, fp.ns, fp.www_cname)
         if (same_registrar and brand_registrar and not registrar_inferred and not (same_registrar and same_region)
-                and not (sr.region_key() and cr.region_key()) and not held_infra):
+                and not region_comparable and not held_infra):
             # Brand-protection registrars serve corporate clients only. With the
-            # registrant region unpublished there is nothing to contradict it.
+            # registrant region unpublished, or published only for a privacy
+            # proxy (redacted registrant), there is nothing to contradict it.
             add("registrar_brand", W, f"same brand-protection registrar ({cr.registrar}); registrant region not published")
 
         self._whois_contacts(fp, verified, add)
@@ -680,7 +739,12 @@ class Scorer:
         brand = self._brand_in(d) or org_label
         if held:
             flags["held"] = True
-            if same_registrar and same_region and brand_registrar:
+            if flags.get("different_org"):
+                # Parked at the same corporate registrar, but the registration
+                # names another organization: that registrar's other client.
+                add("held_other", I, f"registrar holding page; registered to another organization "
+                    f"({flags['different_org']})", 0)
+            elif same_registrar and same_region and brand_registrar:
                 brand_org = any(e.kind == "brand_org" for e in ev)
                 if brand or hit or brand_org:
                     why = ("the seed organization's name" if org_label and not self._brand_in(d)
@@ -693,8 +757,9 @@ class Scorer:
                 where = (f"on the holding infrastructure of the seed's brand-protection registrar ({sr.registrar}; "
                          "no registration data published)" if registrar_inferred
                          else "at the seed's brand-protection registrar")
-                add("held_brand_registrar", M, f"held/inactive {where}, brand name "
-                    f"(registrant region {cr.region_key() or 'unknown'} ≠ {sr.region_key() or 'unknown'})")
+                why = ("registrant withheld" if cr.region_key() and cr.region_key() == sr.region_key() else
+                       f"registrant region {cr.region_key() or 'unknown'} ≠ {sr.region_key() or 'unknown'}")
+                add("held_brand_registrar", M, f"held/inactive {where}, brand name ({why})")
             elif same_registrar and brand_registrar:
                 # No brand in the name and no matching region, but parked on the
                 # holding infrastructure of the seed's own brand-protection
@@ -1019,6 +1084,17 @@ class Scorer:
         if flags["different_org"] and len(infra) < 2:
             # Names another organization: never auto-accept without two
             # independent infrastructure matches (acquisitions keep old names).
+            kinds = {e.kind for e in ev}
+            if {"different_org_rdap", "different_org_cert"} <= kinds and not any(
+                    e.points > 0 and e.strength is Strength.STRONG and not e.kind.startswith("ct_org") for e in ev):
+                # Its registration and its live certificate both name another
+                # organization, and only certificate history (a certificate in
+                # the seed's name for some host under it) links the seed: the
+                # seed ran a service there, the domain is the other's.
+                ev.append(Evidence("other_org_domain", Strength.INFO, 0,
+                                   "registration and current certificate name another organization; only certificate "
+                                   "history in the seed's name (a host it ran there)"))
+                return min(score, self.review - 1), Classification.REJECTED, status
             if infra or strong:
                 # Strong evidence for the seed *and* another organization's
                 # name: a person should decide (acquisitions keep old names).
@@ -1034,10 +1110,72 @@ class Scorer:
             # Anyone can register a name and redirect it to the seed (typosquats
             # and domain investors do): a redirect proves control only together
             # with evidence from another channel, never with the name alone.
-            if score >= self.high and strong:
+            # Except the exact name of a subsidiary the organization lists in
+            # its own SEC filing (Exhibit 21) on a domain registered at least
+            # two years ago: a squatter's redirect is recent, while the
+            # organization keeps its subsidiaries' names for years.
+            if score >= self.high and strong and not (
+                    any(e.kind == "subsidiary" and e.points > 0 for e in ev) and registered_years(fp) >= 2):
                 ev.append(Evidence("redirect_only", Strength.INFO, 0,
                                    "only a redirect and the name link it to the seed (anyone can redirect a domain)"))
                 return min(score, self.high - 1), Classification.REVIEW, status
+        if control_kinds == {"namespace"} and (flags.get("ns_inhouse") or flags.get("retail_registrar")) and not any(
+                e.points > 0 and (channel_of(e.kind) in ("registration", "certificate", "mail", "token", "hosting")
+                                  or e.kind in ("redirect", "analytics")) for e in ev):
+            # Delegated to the organization's in-house DNS, which serves
+            # hundreds of zones: a company can host others' zones there
+            # (clients, partners). A second, independent tie is needed.
+            if flags.get("ns_inhouse") in self.hosting_ns:
+                why = (f"only delegation to {flags['ns_inhouse']}'s nameservers links it, and most of the zones "
+                       f"they serve are registered to other organizations (a hosting service)")
+            elif flags.get("ns_inhouse"):
+                why = f"only delegation to {flags['ns_inhouse']}'s in-house DNS (which serves many zones) links it"
+            else:
+                why = (f"only delegation to the organization's DNS links it, and it is registered at a retail "
+                       f"registrar ({flags['retail_registrar']}), not the seed's brand-protection registrar: "
+                       f"possibly a zone the organization hosts for someone else")
+            ev.append(Evidence("inhouse_ns_only", Strength.INFO, 0, f"{why}; no second independent tie"))
+            if score >= self.review:
+                return min(score, self.high - 1), Classification.REVIEW, status
+            return score, Classification.REJECTED, status
+        if self.review <= score < self.high and not flags["different_org"] and any(
+                e.kind == "subsidiary" and e.points > 0 for e in ev) and any(
+                e.kind in INFRA_KINDS and e.kind != "redirect" and e.strength is Strength.STRONG and e.points > 0
+                for e in ev):
+            # The domain carries the exact name of a subsidiary the
+            # organization lists in its own SEC filing (Exhibit 21), and runs
+            # on the organization's own infrastructure (its mail tenant, DNS,
+            # network or verification token): two independent sources, one of
+            # them the organization's own word. A redirect alone does not
+            # count here: anyone can point a name at the seed.
+            bonus = self.high - score
+            ev.append(Evidence("subsidiary_infra", Strength.WEAK, bonus,
+                               "a subsidiary the organization lists in its SEC filing, on the organization's "
+                               "own infrastructure"))
+            score += bonus
+        if self.review <= score < self.high and not flags["different_org"] and any(
+                e.kind == "cert_org" and e.points > 0 for e in ev) and any(
+                e.kind in ("registrar_brand", "registrar_region") and e.points > 0 for e in ev):
+            # The site serves a certificate a CA issued to the organization
+            # (it validated the organization and its control of the domain),
+            # and the domain is held at the seed's own corporate registrar
+            # account type (a brand-protection registrar, which serves
+            # corporations only). Two independent organization-only acts.
+            bonus = self.high - score
+            ev.append(Evidence("cert_registrar", Strength.WEAK, bonus,
+                               "a certificate issued to the organization, at the seed's brand-protection registrar"))
+            score += bonus
+        if self.review <= score < self.high and not flags["different_org"] and any(
+                e.kind in ("rdap_org", "whois_org") and e.points > 0 for e in ev) and any(
+                e.kind in ("registrar_brand", "registrar_region") and e.points > 0 for e in ev):
+            # The registry names the organization itself as registrant, and the
+            # domain sits at the seed's brand-protection registrar: its
+            # corporate account, not a namesake's registration at a retail
+            # registrar.
+            bonus = self.high - score
+            ev.append(Evidence("registrant_registrar", Strength.WEAK, bonus,
+                               "registered to the organization, at the seed's brand-protection registrar"))
+            score += bonus
         if score >= self.high and strong and control:
             gov = foreign_government_suffix(fp.domain, self.seed.fp.domain)
             if gov:
@@ -1200,6 +1338,16 @@ class Scorer:
         )
 
 
+def cert_covers(cert, domain: str) -> bool:
+    """Whether a certificate names `domain` or a host under it (SANs, else
+    CN). A certificate that publishes no names at all is assumed to cover it."""
+    names = [n.lower().rstrip(".") for n in (cert.sans or ([cert.subject_cn] if cert.subject_cn else [])) if n]
+    if not names:
+        return True
+    d = domain.lower().rstrip(".")
+    return any(n.removeprefix("*.") == d or n.endswith("." + d) for n in names)
+
+
 def score_all(scorer: Scorer, items: list[tuple[Fingerprint, Candidate]], max_rounds: int = 4) -> list[Result]:
     """Score everything, then re-score with newly verified domains until stable.
 
@@ -1207,6 +1355,7 @@ def score_all(scorer: Scorer, items: list[tuple[Fingerprint, Candidate]], max_ro
     become visible once the target itself is verified.
     """
     verified: set[str] = set(scorer.attested)  # attested domains count as verified from the start
+    scorer.registrar_of.update({fp.domain: fp.rdap.registrar for fp, _ in items if fp.rdap and fp.rdap.registrar})
     results: list[Result] = []
     for _ in range(max_rounds):
         results = [scorer.score(fp, c, verified - {fp.domain}) for fp, c in items]
