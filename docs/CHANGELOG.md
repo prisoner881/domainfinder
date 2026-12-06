@@ -5,6 +5,129 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.18 — 2026-12-06
+
+Found by the NAICS expansion: five new companies per sector, each audited
+against independently researched ground truth. Every rule below was re-run
+over the full validation corpus and every expansion company completed so far
+before release.
+
+### Added
+- **The organization's in-house DNS counts, even when it serves hundreds of
+  zones** (R6). A nameserver host that serves 200+ domains used to be taken
+  for a DNS service: its domain list was dropped, and "nameservers under it"
+  stopped counting. When that nameserver's domain is itself owned on
+  evidence other than DNS, it is the organization's own DNS. Its delegation
+  counts again, and the domains it serves (already fetched from reverse NS)
+  become second-pass candidates, each verified as usual. This does not apply
+  to provider seeds.
+- **Second-tie guard for large in-house DNS.** A domain whose only control
+  evidence is delegation to nameservers that R6 reinstated as the
+  organization's own (they serve 200+ zones and were taken for a DNS
+  service), needs one
+  more independent tie (registration, certificate, mail, token, hosting, a
+  redirect or analytics) before it is owned. Companies that host other
+  parties' zones on their DNS would otherwise pass those parties off as
+  their own. Such a domain is now in review (`inhouse_ns_only`).
+- **Reverse NS on the organization's own nameservers** (R5). Nameserver
+  hosts under an owned domain that owned domains use but the seed no longer
+  does (the seed moved to a DNS provider) are asked which domains they serve:
+  at most two hosts, the most used first, and a host serving 100+ domains is
+  skipped. Source `hackertarget-ns`.
+- **An SEC Exhibit 21 subsidiary name on the organization's infrastructure is
+  owned** (R7). The domain carries the exact name of a subsidiary the seed
+  lists in its own SEC filing, and it has strong infrastructure evidence (mail
+  tenant, nameservers, MX, network, token or certificate key; a redirect alone
+  is not enough) and names no other organization (`subsidiary_infra`).
+- **A certificate issued to the organization at the seed's brand-protection
+  registrar is owned** (R8). The site serves a live certificate whose O= is
+  the organization (not the subsidiary-name variant), the domain sits at the
+  seed's brand-protection registrar (same region, or none published), and no
+  other organization is named (`cert_registrar`).
+- **An old domain with a subsidiary name that redirects to the seed is owned**
+  (R1). A redirect plus name evidence stays in review (`redirect_only`),
+  except when the name is the exact name of a subsidiary in the seed's own SEC
+  Exhibit 21 and the domain was registered at least two years ago: a
+  squatter's redirect is recent, and an organization keeps its subsidiaries'
+  names for years.
+- More shared SPF include targets (investor-relations, marketing,
+  security-awareness and status-page senders) in `data/shared_spf_includes.txt`.
+
+- **A site that signs visitors in to the organization's own Microsoft Entra
+  tenant is the organization's** (E1). The seed's tenant ID comes from its
+  public OpenID configuration (one cached request). A domain whose site goes
+  straight to a sign-in page of that tenant is an application registered by
+  the tenant's administrators: control evidence in the token channel
+  (`sso_tenant`), and the redirect to the sign-in host no longer counts as
+  "redirects to an unrelated site".
+- **A registrant naming the organization at the seed's brand-protection
+  registrar is owned** (R9). Like R8 for certificates: the registry names the
+  organization itself and the domain is held at the seed's corporate
+  registrar, with no other organization named (`registrant_registrar`). A
+  namesake's registration at a retail registrar stays in review.
+- **A zone on the organization's DNS registered at a retail registrar needs a
+  second tie** (G2). When a gTLD domain's only control evidence is delegation
+  to the organization's nameservers (with or without its SOA contact), and it
+  sits at a retail registrar while the seed uses a brand-protection
+  registrar, it may be a zone the organization hosts for someone else (a
+  carrier hosting a customer's DNS): needs review (`inhouse_ns_only`).
+  ccTLDs are exempt: they are often held through the registry or a local
+  agent of the corporate registrar. So is a domain at the same registrar as
+  the owned domain its nameservers are under: an acquired business keeps its
+  own registrar for its own domains and its DNS.
+### Fixed
+- **A managed-DNS pool set is no longer evidence** (F1). When HackerTarget
+  shows hundreds of domains with the seed's whole NS set *and* its zone
+  administrator is the DNS provider's default (a nameless seed on a managed-DNS
+  pool), the set is the provider's, handed to every customer. Its domains are
+  not candidates and a matching set is not evidence (`ns_shared`).
+- **A domain parked at the seed's registrar but registered to another
+  organization gets no "held at the seed's registrar" credit** (F2). The
+  registrar's other corporate client is not the seed (`held_other`).
+- **EDGAR registrant lookup ignores SEC title tags** (F3). Titles such as
+  "… INC /MD/", "/DE/" or "/NEW/" now match the organization, so the seed's
+  Exhibit 21 names load for those registrants.
+- **Another organization's domain linked only by certificate history is
+  rejected** (F5). When the registration and the live certificate both name
+  another organization and the only strong evidence for the seed is a
+  certificate in its name for some host under the domain (crt.sh), the seed
+  ran a service there, and the domain is the other organization's
+  (`other_org_domain`).
+- **A redacted registrant's region is not compared** (F7). A seed or
+  candidate whose registrant is a privacy proxy ("REDACTED FOR PRIVACY")
+  still publishes a region, but that region says nothing about the owner. At
+  a brand-protection registrar it now counts as "region not published", as
+  for a registrant with no region at all, and the holding-page note no longer
+  reads "region CA, US ≠ CA, US" for two identical regions.
+- **An in-use SEC subsidiary name gets its registrar lookup** (F6). Lazy
+  registrar lookups skipped a domain whose only evidence was its name; when
+  that name is a subsidiary's in the seed's own SEC filing and the domain is
+  in use, the registrant can make it owned, so it is looked up.
+- **A carrier-reassigned network of the organization is used for reverse IP**
+  (F8). A netblock named after a carrier (a reassignment out of its space)
+  but registered to the organization itself was skipped when choosing owned
+  domains' addresses to ask HackerTarget about; 1.9.15 already counted such
+  networks as the organization's in scoring.
+- **Nameservers that mostly host other organizations' zones need a second
+  tie** (G3). Reverse NS on an owned domain's nameservers (R5) can land on a
+  hosting business the organization owns: its nameservers serve customers'
+  zones. When at least three of the zones found there that publish a
+  registrant name other organizations, and they are the majority, those
+  nameservers are a hosting service: a domain whose only control evidence is
+  delegation there needs review (`inhouse_ns_only`).
+- **A certificate that is not valid for the domain is not another
+  organization's claim** (O7). The server at a domain's address can present a
+  certificate for other names entirely: a recycled cloud address now used by
+  someone else, a hosting platform's default, or a self-signed placeholder.
+  That says who runs the server, not who owns the domain: it is noted
+  (`cert_elsewhere`) and no longer counts against the domain or holds it back
+  as "another organization's".
+- **Managed-DNS pool detection no longer depends on how many lookups
+  succeed** (F1a). On a capped HackerTarget list the check counts only the
+  domains that answered: a large share of them carrying the seed's very NS
+  set (and the provider's default zone administrator) is a pool, even when
+  lookup failures keep the absolute count under 200.
+
 ## 1.9.17 — 2026-12-04
 
 Found by a trial on a cloud provider's own seed.

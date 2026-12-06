@@ -18,6 +18,7 @@ from .dns import Resolver
 from .domains import label, registrable, suffix
 from .collectors.web import chain_domains, own_page
 from .fingerprint import Collectors, fingerprint
+from .entra import domain_tenant
 from .http import Http
 from .models import Candidate, Classification, Fingerprint, Result
 from .orgnames import any_match as any_match_name
@@ -452,7 +453,7 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
     if attested_set:
         scoring_orgs += await attested_names(collectors, items, attested_set, org_names, ctx)
     profile = SeedProfile.build(seed_fp, scoring_orgs, brand_labels)
-    profile.ns_shared_override = ns_shared
+    profile.ns_shared_override = ns_shared or ctx.ns_set_pooled
     scorer = Scorer(profile, settings.high_threshold, settings.review_threshold,
                     ctx.ct_org_domains, ctx.subsidiary_names, ctx.shared_ns_domains, ctx.ct_cocerts)
     scorer.attested = attested_set
@@ -464,6 +465,9 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
                          f"name; a domain naming it is neither counted for nor against the seed")
     scorer.core_orgs = list(org_names)
     scorer.provider_seed = provider.active
+    tenant = await domain_tenant(collectors.http, seed)
+    if tenant:
+        scorer.seed_tenants = {tenant}
     scorer.anchors = [fp for fp, _ in items if fp.domain in attested_set and fp.registered is not False]
     results = score_all(scorer, items)
     results = await complete_delegations(collectors, scorer, items, results, tick)
@@ -515,7 +519,8 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
 
         fps = {fp.domain: fp for fp, _ in items}
         counts = Counter(ip for r in hop_from if r.classification is Classification.OWNED and r.domain in fps
-                         for ip in own_addresses(fps[r.domain], limit=8) if ip not in ctx.reverse_ip_done)
+                         for ip in own_addresses(fps[r.domain], limit=8, orgs=scorer.seed.org_names)
+                         if ip not in ctx.reverse_ip_done)
         ips = [ip for ip, n in counts.most_common(REVERSE_IP_MAX_ADDRESSES) if n >= 2]
         if ips:
             ctx.reverse_ip_done.update(ips)
@@ -530,6 +535,64 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
             ctx.notes.append(f"hackertarget-ip: {len(fresh)} new domains on owned domains' address(es) {', '.join(ips)}")
             if "hackertarget-ip" not in used:
                 used.append("hackertarget-ip")
+    r5_served: dict[str, str] = {}  # domain -> nameserver domain it was found on (reverse NS, R5)
+    if settings.hackertarget and pseudo_on("hackertarget-ns"):
+        # The organization's own nameservers that its owned domains use but
+        # the seed no longer does (the seed moved to a DNS provider, the old
+        # in-house servers still serve other zones): ask which domains they
+        # serve.
+        from .sources.reverse_ns import OWN_NS_MAX_HOSTS, reverse_ns
+
+        fps = {fp.domain: fp for fp, _ in items}
+        owned = {r.domain for r in hop_from if r.classification is Classification.OWNED} | {seed}
+        seed_ns = {h.lower().rstrip(".") for h in seed_fp.ns}
+        counts = Counter(h.lower().rstrip(".") for r in hop_from
+                         if r.classification is Classification.OWNED and r.domain in fps
+                         for h in fps[r.domain].ns
+                         if registrable(h.lower().rstrip(".")) in owned and h.lower().rstrip(".") not in seed_ns)
+        hosts = [h for h, _ in counts.most_common(OWN_NS_MAX_HOSTS)]
+        if hosts:
+            found = await reverse_ns(collectors.http, hosts, ctx.notes)
+            r5_served.update({d: registrable(h) or h for d, h in found.items()})
+            fresh = {d: h for d, h in found.items() if d not in known and d != seed}
+            for d, h in fresh.items():
+                c = Candidate(domain=d, sources={"hackertarget-ns": f"delegated to {h}, a nameserver of owned domains"})
+                if d in second:
+                    second[d].add_source("hackertarget-ns", c.sources["hackertarget-ns"])
+                else:
+                    second[d] = c
+            ctx.notes.append(f"hackertarget-ns: {len(fresh)} new domain(s) on owned domains' nameserver(s) "
+                             f"{', '.join(hosts)}")
+            if fresh and "hackertarget-ns" not in used:
+                used.append("hackertarget-ns")
+    rescore = False
+    if settings.hackertarget and pseudo_on("hackertarget-ns") and not provider.active:
+        # A nameserver that serves hundreds of domains was taken for a DNS
+        # service. When its domain turns out to be the organization's own
+        # (owned on evidence other than DNS, since its delegation was not
+        # counted), it is the organization's in-house DNS and the domains it
+        # serves are the organization's portfolio: its delegation counts again
+        # and the domains it serves become candidates (each verified like any
+        # other). Not for a provider seed, whose own nameservers serve customers.
+        owned_now = {r.domain for r in hop_from if r.classification is Classification.OWNED}
+        for rd, (h, listed) in sorted(ctx.shared_ns_lists.items()):
+            if rd not in owned_now or rd not in scorer.shared_ns_domains:
+                continue
+            scorer.shared_ns_domains.discard(rd)
+            scorer.inhouse_ns.add(rd)
+            rescore = True
+            fresh = sorted(d for d in listed if d not in known and d != seed)
+            for d in fresh:
+                why = f"delegated to {h}, the organization's own nameserver (under owned {rd})"
+                if d in second:
+                    second[d].add_source("hackertarget-ns", why)
+                else:
+                    second[d] = Candidate(domain=d, sources={"hackertarget-ns": why})
+            ctx.notes.append(f"hackertarget-ns: {h} serves {len(listed)}+ domains but {rd} is owned: the organization's "
+                             f"own DNS, not a service; its delegation counts and {len(fresh)} new domain(s) it serves "
+                             f"are verified")
+            if fresh and "hackertarget-ns" not in used:
+                used.append("hackertarget-ns")
     use_csp = settings.csp_discovery and pseudo_on("csp")
     if not settings.csp_discovery:
         disabled["csp"] = "turned off (--no-csp)"
@@ -555,10 +618,17 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
             items += list(await asyncio.gather(*(fp_one(c) for c in picked)))
             total += len(new)
             verified_count += len(picked)
-    if second or scorer.ct:
+    if second or scorer.ct or rescore:
         results = score_all(scorer, items)
         results = await complete_delegations(collectors, scorer, items, results, tick)
         results = await complete_registrars(collectors, scorer, items, results, tick)
+        hosting = hosting_ns_domains(results, r5_served) - scorer.hosting_ns
+        if hosting:
+            scorer.hosting_ns |= hosting
+            ctx.notes.append(f"hackertarget-ns: most zones on {', '.join(sorted(hosting))}'s nameservers with a "
+                             f"published registrant belong to other organizations: a hosting service; delegation "
+                             f"there needs a second tie")
+            results = score_all(scorer, items)
     if ns_stats["checked"]:
         ctx.notes.append(f"dns: {ns_stats['checked']} nameserver set(s) only partly matching the seed's re-read from "
                          f"the domains' own nameservers; {ns_stats['changed']} changed")
@@ -673,18 +743,49 @@ async def attested_names(collectors, items, attested_set, org_names, ctx) -> lis
     return names[:20]
 
 
+HOSTING_MIN_OTHER = 3
+
+
+def hosting_ns_domains(results: list[Result], served: dict[str, str], min_other: int = HOSTING_MIN_OTHER) -> set[str]:
+    """Nameserver domains (found by reverse NS on owned domains' nameservers)
+    whose served zones mostly belong to other organizations: among the zones
+    with a published registrant, at least `min_other` and more than half name
+    another organization. Such nameservers are a hosting service the
+    organization runs (an acquired hosting business), not its own portfolio."""
+    counts: dict[str, list[int]] = {}
+    for r in results:
+        rd = served.get(r.domain)
+        if not rd:
+            continue
+        kinds = {e.kind for e in r.evidence}
+        if not kinds & {"rdap_org", "rdap_org_sub", "whois_org", "different_org_rdap"}:
+            continue
+        c = counts.setdefault(rd, [0, 0])
+        c[0] += 1
+        c[1] += "different_org_rdap" in kinds
+    return {rd for rd, (n, other) in counts.items() if other >= min_other and 2 * other > n}
+
+
 def needs_registrar(r: Result) -> bool:
     """Could the registrar's record (registrant, contacts) change this result?
 
     Not for a domain already owned through two independent infrastructure
     matches: registrant details cannot change that, and even another
     organization's name is overridden there. Not for a domain whose only
-    evidence is its name: a registrant match could lift it to needs review at
-    most. Held domains always: their classification rests on the registrant
+    evidence is its name (a registrant match could lift it to needs review at
+    most), unless that name is an SEC subsidiary's and the domain is in use.
+    Held domains always: their classification rests on the registrant
     region."""
     if r.classification is Classification.OWNED and len(infra_channels(r.evidence)) >= 2:
         return False
     if r.status == "held/inactive":
+        return True
+    if any(e.kind == "subsidiary" and e.points > 0 for e in r.evidence) and (
+            r.status.startswith(("active", "redirects", "mail only"))):
+        # The exact name of a subsidiary in the seed's own SEC filing, in
+        # use: a registrant naming the organization is control evidence, and
+        # it lets the site's footer naming that subsidiary count too. Enough
+        # to make it owned, not just "needs review".
         return True
     return any(e.points > 0 and channel_of(e.kind) not in ("name", "corroboration") for e in r.evidence)
 

@@ -48,3 +48,14 @@ sendinblue.com
 brevo.com
 constantcontact.com
 icontact.com
+# Investor-relations, marketing, security-awareness and status-page senders (2026-12 expansion)
+q4press.com
+pardot.com
+knowbe4.com
+bananatag.com
+quest-on-demand.com
+cmail1.com
+cmail2.com
+createsend.com
+stspg-customer.com
+emfluence.com

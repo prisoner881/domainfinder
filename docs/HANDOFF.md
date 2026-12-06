@@ -1,6 +1,6 @@
 # domainfinder: project handoff
 
-As of 2026-12-04 (release 1.9.17). This document is for whoever picks up
+As of 2026-12-06 (release 1.9.18). This document is for whoever picks up
 development next: a new Claude Code session, a cloud session or a person. Read
 it once in full, then use it as a reference alongside [README.md](README.md)
 (behavior) and [CHANGELOG.md](CHANGELOG.md) (every change).
@@ -18,10 +18,10 @@ repository on the maintainer's machine.
 |---|---|
 | What | **domainfinder**: a Python CLI. Give it one root domain, and it lists the other domains the same organization owns or operates, each with a score and its evidence. |
 | Repository | `prisoner881/domainfinder`, public, MIT license. Changes go straight to `main`. |
-| Released version | 1.9.17 |
+| Released version | 1.9.18 |
 | Language / deps | Python ≥ 3.11: httpx, dnspython, tldextract, cryptography, rich, python-dotenv, idna, psycopg (crt.sh's public database). Dev: pytest, respx. |
-| Size | About 7,600 lines in `src/`; about 400 offline tests |
-| Current activity | The validation run of about 100 companies across all 20 NAICS sectors is complete and audited (section 7). No open fixes; remaining gaps are accepted. |
+| Size | About 8,400 lines in `src/`; about 450 offline tests |
+| Current activity | The first validation run (~100 companies, all 20 NAICS sectors) is complete (section 7). An expansion run is in progress: five new companies per sector, each audited against researched ground truth; every proposed rule is re-run over all prior companies before release (section 8). |
 
 ---
 
@@ -69,7 +69,7 @@ repository on the maintainer's machine.
   and `tests/test_cli.py` asserts it.
 - **Every code change** updates `docs/CHANGELOG.md` and the README where
   behavior changes, and adds tests in `tests/test_v<version>.py`
-  (`test_v1917.py` for 1.9.17).
+  (`test_v1918.py` for 1.9.18).
 - **No real company names in the repository** (docs, code, tests, commit
   messages). Use the fictional "Zyntara Data Processing, Inc." / `zdp.com`
   and generic descriptions ("a payments processor"). Infrastructure providers
@@ -116,6 +116,7 @@ seed domain
 | `orgnames.py` | Name normalization, `same_org` / `any_match`, `brand_fit` / `org_fits_brand`, placeholder names |
 | `rootcheck.py` | Is the supplied domain the organization's real root (parked, held, redirecting)? |
 | `provider.py` | Provider seeds (1.9.17): the trigger, provider keywords, listed domains kept as candidates, the seed's own provider-listed infrastructure |
+| `entra.py` | Microsoft Entra tenants (1.9.18): the seed's tenant from its OpenID configuration, and the tenant a site's sign-in redirect goes to (`sso_tenant`) |
 | `report.py` | Table, CSV, JSON, banners |
 | `dns.py` | System resolver with DNS-over-HTTPS fallback; answers cached for the record's TTL |
 | `http.py` | httpx client: per-host rate limits, retries, cache, stale fallback, safe redirect handling |
@@ -142,6 +143,7 @@ seed domain
 | `wikidata` | on | Subsidiaries' official websites |
 | `hackertarget` | on | Reverse NS; capped lists merged and DNS-checked |
 | `hackertarget-ip` | on | Reverse IP, only on the organization's own networks |
+| `hackertarget-ns` | on | Second pass (1.9.18): reverse NS on the organization's own nameserver hosts that the seed no longer uses |
 | `viewdns`, `whoisxml`, `securitytrails`, `domaintools` | key needed | Optional; the last two are stubs |
 
 ### Scoring (details in README "Scoring" and "Evidence channels")
@@ -171,6 +173,13 @@ seed domain
     certificate is review.
   - **Held domains:** a holding page address, or holding nameservers with
     nothing published, counts as held.
+  - **Delegation-only second tie (`inhouse_ns_only`, 1.9.18):** delegation to
+    the organization's nameservers is not enough on its own when they serve
+    200+ zones (R6), when most registrant-published zones on them belong to
+    others (a hosting business, G3), or for a gTLD at a retail registrar when
+    the seed uses a brand-protection one (G2).
+  - **A certificate not valid for the domain** (`cert_elsewhere`, 1.9.18)
+    never counts as another organization's claim.
 
 ### Running it
 
@@ -338,6 +347,17 @@ EOF
   their NS/MX/SPF hosts. Reverse NS / reverse IP are still skipped on their
   shared infrastructure, so a service domain named for neither the provider
   nor anything the seed references is only found with `--candidate`.
+- **1.9.18** (first NAICS expansion batch): the organization's own large DNS
+  counts again (R6) and its other nameserver hosts are asked for their zones
+  (R5, `hackertarget-ns`), behind the second-tie guard (R6, G2, G3); SEC
+  subsidiary names on the organization's infrastructure (R7), at its
+  brand-protection registrar with a certificate or registrant in its name
+  (R8, R9), or old and redirecting (R1) are owned; sign-in to the seed's own
+  Entra tenant is control evidence (E1); fixes for managed-DNS pools (F1,
+  F1a), other organizations at the seed's registrar (F2), SEC title tags
+  (F3), certificate-history-only links (F5), redacted regions (F7), lazy
+  registrar lookups for SEC names (F6), carrier-reassigned networks (F8) and
+  certificates not valid for the domain (O7).
 
 ---
 
@@ -403,7 +423,38 @@ EOF
 
 ## 8. Open work
 
-Nothing is in development. 1.9.17 is released.
+1.9.18 is released. The NAICS expansion (below) is in progress.
+
+### NAICS expansion (started 2026-12-04)
+- **Method:** the maintainer asked for five more companies per NAICS sector,
+  run sector by sector. Each company is audited against independently
+  researched ground truth, and the tool is improved along the way. Every
+  proposed rule is first re-run over **all prior companies** (the first
+  validation corpus plus every expansion company so far): one full re-run per
+  batch of rules, diffed seed by seed against the previous re-run. A negative
+  side effect is diagnosed, fixed, and the fix goes through the same full
+  re-run. Only then is the release made, with the cache size reported at each
+  sector and re-run end.
+- **Where it stands at 1.9.18:** sectors 11–23 and part of 31–33 are done
+  (123 companies in the re-run corpus, counting the first validation run's).
+  The 1.9.18 re-run (about 11 hours, no stalls) lost no owned domain to code:
+  the 30 owned→other changes were all real-world drift or a source outage,
+  each checked. Owned rose from 19,326 to 19,407.
+- **Candidates for the next batch** (seen during the 1.9.18 audit, not built):
+  - **H1:** NXDOMAIN is not "unregistered": ask RDAP before dropping a domain
+    that has no DNS answer but is still registered (three cases).
+  - **R5b:** sibling nameserver hosts during a DNS migration, for reverse NS.
+  - **D2:** retry the SEC-subsidiary existence check on a DNS timeout (two
+    cases; zones whose own nameservers are slow).
+  - **W1:** describe a CT certificate seen within the last 400 days as
+    "recent", not "current".
+  - **R10:** a crt.sh query for expired certificates in the organization's
+    name, where the web API's slice and the database's differ.
+  - **O6:** a certificate issued by a hosting platform (its own `O=`) that is
+    valid for the domain should not count as another organization's.
+- **Re-run outages to redo:** seeds whose HackerTarget quota or crt.sh query
+  ran out in a re-run are listed by the maintainer's `redo_scan` tool, and are
+  re-run when the quota allows.
 
 ### Backlog (design first, not built; low value, optional)
 - **DMARC reporting mailbox:** a per-account DMARC `rua` mailbox as strong
@@ -471,7 +522,9 @@ Nothing is in development. 1.9.17 is released.
   intermittently.
 
 ## 12. Next steps
-The validation loop is done. Optional, only if the maintainer asks:
+Continue the NAICS expansion (section 8): the remaining sectors, then the
+next batch of rules through a full re-run. After that, optional, only if the
+maintainer asks:
 1. Turn the per-company research notes into labelled domain lists and score
    every run against them, so regressions and real-world drift show up
    automatically.

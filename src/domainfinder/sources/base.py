@@ -41,6 +41,13 @@ class SourceContext:
     # Nameserver domains a reverse-NS lookup showed serving very many domains:
     # shared DNS infrastructure, whatever their name. Read by the scorer.
     shared_ns_domains: set[str] = field(default_factory=set)
+    # The seed's whole nameserver set is a managed-DNS pool that hands the
+    # same set to very many unrelated customers (set by the reverse-NS source;
+    # the scorer then ignores a matching set).
+    ns_set_pooled: bool = False
+    # Nameserver hosts marked shared DNS for serving many domains:
+    # registrable domain -> (host, the registrable domains it serves).
+    shared_ns_lists: dict = field(default_factory=dict)
     # Candidate → registrable-domain sets of current CT certificates that also
     # cover the seed (filled by crtsh-san, read by the scorer).
     ct_cocerts: dict[str, list[list[str]]] = field(default_factory=dict)
