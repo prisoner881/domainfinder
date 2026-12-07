@@ -40,6 +40,8 @@ class Settings:
     review_threshold: int = 40
     http_timeout: float = 20.0
     hackertarget: bool = True
+    # Answer HackerTarget from the cache only (re-runs that must not spend the daily quota).
+    hackertarget_cache_only: bool = False
     shared_ns_threshold: int = 5000
     sec_user_agent: str = ""
     contact: str = ""  # optional contact added to the User-Agent for Wikidata (Wikimedia policy)
@@ -82,6 +84,7 @@ class Settings:
             high_threshold=_int("DOMAINFINDER_HIGH_THRESHOLD", 70),
             review_threshold=_int("DOMAINFINDER_REVIEW_THRESHOLD", 40),
             hackertarget=_bool("DOMAINFINDER_HACKERTARGET", True),
+            hackertarget_cache_only=_bool("DOMAINFINDER_HACKERTARGET_CACHE_ONLY", False),
             shared_ns_threshold=_int("DOMAINFINDER_SHARED_NS_THRESHOLD", 5000),
             sec_user_agent=_env("DOMAINFINDER_SEC_USER_AGENT"),
             contact=_env("DOMAINFINDER_CONTACT"),

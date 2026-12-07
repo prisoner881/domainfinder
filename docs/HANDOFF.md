@@ -1,6 +1,6 @@
 # domainfinder: project handoff
 
-As of 2026-12-07 (release 1.9.19). This document is for whoever picks up
+As of 2026-12-07 (release 1.9.20). This document is for whoever picks up
 development next: a new Claude Code session, a cloud session or a person. Read
 it once in full, then use it as a reference alongside [README.md](README.md)
 (behavior) and [CHANGELOG.md](CHANGELOG.md) (every change).
@@ -18,7 +18,7 @@ repository on the maintainer's machine.
 |---|---|
 | What | **domainfinder**: a Python CLI. Give it one root domain, and it lists the other domains the same organization owns or operates, each with a score and its evidence. |
 | Repository | `prisoner881/domainfinder`, public, MIT license. Changes go straight to `main`. |
-| Released version | 1.9.19 |
+| Released version | 1.9.20 |
 | Language / deps | Python ≥ 3.11: httpx, dnspython, tldextract, cryptography, rich, python-dotenv, idna, psycopg (crt.sh's public database). Dev: pytest, respx. |
 | Size | About 8,400 lines in `src/`; about 450 offline tests |
 | Current activity | The first validation run (~100 companies, all 20 NAICS sectors) is complete (section 7). An expansion run is in progress: five new companies per sector, each audited against researched ground truth; every proposed rule is re-run over all prior companies before release (section 8). |
@@ -69,7 +69,7 @@ repository on the maintainer's machine.
   and `tests/test_cli.py` asserts it.
 - **Every code change** updates `docs/CHANGELOG.md` and the README where
   behavior changes, and adds tests in `tests/test_v<version>.py`
-  (`test_v1919.py` for 1.9.19).
+  (`test_v1919.py` for 1.9.19, `test_v1920.py` for 1.9.20).
 - **No real company names in the repository** (docs, code, tests, commit
   messages). Use the fictional "Zyntara Data Processing, Inc." / `zdp.com`
   and generic descriptions ("a payments processor"). Infrastructure providers
@@ -363,6 +363,9 @@ EOF
   "registered, not in DNS", judged on its registration (H1); Constellix's
   default nameservers are shared; CT certificates expired within the 400-day
   window read "recently expired" (W1).
+- **1.9.20:** HackerTarget can be answered from the cache only
+  (`DOMAINFINDER_HACKERTARGET_CACHE_ONLY`, for re-runs); a candidate the
+  resolver gave no NS answer (a lame zone) gets its registry delegation (R11).
 
 ---
 
@@ -428,7 +431,7 @@ EOF
 
 ## 8. Open work
 
-1.9.19 is released. The NAICS expansion (below) is in progress.
+1.9.20 is released. The NAICS expansion (below) is in progress.
 
 ### NAICS expansion (started 2026-12-04)
 - **Method:** the maintainer asked for five more companies per NAICS sector,
@@ -445,18 +448,25 @@ EOF
 - **Quota:** HackerTarget's free tier allows about 40–50 queries a day
   (resetting around 00:00 UTC). The maintainer's expansion runner stops when a
   company hits the quota (its result is set aside and run again) and resumes
-  the next day. Re-runs are to use cached HackerTarget answers only, so new
-  companies get the quota (planned for the next batch).
-- **Where it stands at 1.9.19:** sectors 11–23 and part of 31–33 are done
-  (123 companies in the re-run corpus). The 1.9.18 and 1.9.19 re-runs lost no
-  owned domain to code: every owned→other change was real-world drift or a
-  source outage (crt.sh's database unreachable, HackerTarget quota), each
-  checked. Owned: 19,326 (1.9.17 corpus) → 19,407 → 19,513.
+  the next day. Re-runs use cached HackerTarget answers only (1.9.20), so new
+  companies get the quota. The runners resume by themselves after a crash or
+  reboot (each result is renamed into place only when complete).
+- **Where it stands at 1.9.20:** sectors 11–23 and part of 31–33 are done
+  (123 companies in the re-run corpus). The 1.9.18, 1.9.19 and 1.9.20 re-runs
+  lost no owned domain to code: every owned→other change was real-world
+  drift or a source outage (crt.sh's database unreachable, HackerTarget
+  quota), each checked. Owned: 19,326 (1.9.17 corpus) → 19,407 → 19,513 →
+  19,635.
 - **Candidates for the next batch** (not built):
-  - **Cache-only HackerTarget for re-runs** (see Quota).
-  - **R11:** a lame zone (delegated to the organization's nameservers, which
-    don't serve it) loses its NS answer at random; ask the registry's
-    delegation also when the resolver gave no NS.
+  - **R12:** an NXDOMAIN from the resolver while the registry delegates the
+    name (a filtering public resolver, such as one that blocks names on a
+    threat list, says NXDOMAIN for names that exist): read the delegation and
+    ask the delegated nameservers before calling the name unregistered.
+  - **R13:** when the resolver returns the registry's NS set, the zone's own
+    set (a brand-protection registrar's DNS) is not seen; read both where
+    they can differ.
+  - **G1:** a company seed cannot own a government-only name (.gov, .mil and
+    the like); a contractor's certificate on one should not put it in review.
   - **R5b:** sibling nameserver hosts during a DNS migration, for reverse NS.
   - **R10:** a crt.sh query for expired certificates in the organization's
     name, where the web API's slice and the database's differ (crt.sh's

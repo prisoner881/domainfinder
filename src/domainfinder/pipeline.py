@@ -194,6 +194,8 @@ async def run(
     cache = Cache(settings.cache_dir / CACHE_FILE, settings.cache_ttl_hours * 3600, enabled=settings.use_cache,
                   max_stale=max(0, settings.cache_max_stale_days) * 86400)
     http = Http(cache=cache, timeout=settings.http_timeout)
+    if settings.hackertarget_cache_only:
+        http.cache_only = ("https://api.hackertarget.com/",)
     resolver = Resolver(http, cache=cache, mode=settings.dns_mode)
     collectors = Collectors(http=http, resolver=resolver, rdap=RdapClient(http), tls_check=settings.tls_check,
                             whois=settings.whois)
@@ -815,7 +817,11 @@ async def complete_delegations(collectors, scorer, items, results, tick=None, li
     by_domain = {fp.domain: fp for fp, _ in items}
     todo = [by_domain[r.domain] for r in results
             if r.domain in by_domain and needs_delegation(r)
-            and by_domain[r.domain].ns and not by_domain[r.domain].delegation_ns]
+            and not by_domain[r.domain].delegation_ns
+            # No NS answer at all can be a lame zone (delegated to nameservers
+            # that don't serve it): the registry's delegation still says whose.
+            and (by_domain[r.domain].ns or (by_domain[r.domain].registered is not False
+                                            and not by_domain[r.domain].not_in_dns))]
     todo = [fp for fp in todo if suffix(fp.domain) and suffix(fp.domain) != fp.domain]
     if not todo:
         return results
