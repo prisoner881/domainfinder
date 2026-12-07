@@ -435,7 +435,8 @@ class Scorer:
         ns_via = ""
         if not ns_ours and fp.delegation_ns:
             ns_ours = under_seed(fp.delegation_ns)
-            ns_via = " (registry delegation; the zone lists other nameservers)" if ns_ours else ""
+            ns_via = ((" (registry delegation; the zone lists other nameservers)" if fp.ns else
+                       " (registry delegation; the zone's nameservers gave no NS answer)") if ns_ours else "")
         # A provider seed's own service hosts (its shared DNS, mail or CDN
         # hostnames) are where every customer points: counted, not control.
         ns_service = [] if ns_ours else under_seed([*fp.ns, *fp.delegation_ns], service=True)

@@ -5,6 +5,27 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.20 — 2026-12-07
+
+Found by the NAICS expansion's full re-runs. Re-run over every prior company
+(123) before release: owned 19,513 → 19,635; every owned domain lost was
+real-world drift, a source outage, or a reverse-NS lookup with no cached
+answer (cache-only mode), each checked. None was caused by these changes.
+
+### Added
+- **`DOMAINFINDER_HACKERTARGET_CACHE_ONLY`**: HackerTarget is answered from
+  the cache only (any age) and never asked; a lookup with no cached answer
+  reports "cache only". For re-runs that must not spend the free tier's daily
+  quota.
+
+### Fixed
+- **A lame zone's delegation is read from the registry** (R11). A domain
+  delegated to the organization's nameservers that don't serve its zone gives
+  no NS answer at random (the resolver answers from the cached referral, or
+  asks the nameservers and gets nothing). When the resolver gave no NS, the
+  registry's delegation is now read, as it already was for a differing NS
+  set; "nameservers under the seed" then counts, noted as the registry's.
+
 ## 1.9.19 — 2026-12-07
 
 Found by the NAICS expansion's full re-runs. Re-run over every prior company

@@ -135,6 +135,9 @@ class Http:
     ):
         self.cache = cache or Cache.memory()
         self.timeout = timeout
+        # URL prefixes answered from the cache only (any age), never asked:
+        # a quota-limited API during a re-run that must not spend the quota.
+        self.cache_only: tuple[str, ...] = ()
         self.retries = retries
         self.user_agent = user_agent
         common = dict(
@@ -246,6 +249,11 @@ class Http:
         cache. When the fresh lookup fails and `stale_ok`, an expired cached
         answer is returned instead (Response.stale_age > 0)."""
         key = "GET " + str(httpx.URL(url, params=params))
+        if store and self.cache_only and url.startswith(self.cache_only):
+            cached = self.cache.get(key, 0)
+            if cached is not None:
+                return Response.from_cache(cached)
+            return Response(status=0, url=url, text="cache only: no cached answer", error="cache only")
         if store:
             cached = self.cache.get(key, ttl)
             if cached is not None:
