@@ -36,7 +36,20 @@ async def fingerprint(domain: str, c: Collectors, *, web: bool = True, rdap: boo
     await collect_dns(fp, c.resolver)
     apex_resolves = fp.apex_resolves
     if fp.registered is False:
-        # NXDOMAIN: nothing else to look at, but RDAP can still say "held".
+        # NXDOMAIN is not "unregistered": a domain on hold, or whose
+        # delegation was removed, is still registered to its holder. The
+        # registry's RDAP says which; there is nothing else to look at.
+        if rdap:
+            try:
+                info = await c.rdap.domain(domain)
+            except Exception as e:  # noqa: BLE001 - an extra check never stops a run
+                log.debug("%s: RDAP after NXDOMAIN failed: %s", domain, e)
+                info = None
+            if info is not None and info.available:
+                fp.rdap = info
+                fp.registered = True
+                fp.not_in_dns = True
+                fp.org_names = org_names_of(fp)
         return fp
 
     async def do_rdap():

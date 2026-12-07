@@ -1,6 +1,6 @@
 # domainfinder: project handoff
 
-As of 2026-12-06 (release 1.9.18). This document is for whoever picks up
+As of 2026-12-07 (release 1.9.19). This document is for whoever picks up
 development next: a new Claude Code session, a cloud session or a person. Read
 it once in full, then use it as a reference alongside [README.md](README.md)
 (behavior) and [CHANGELOG.md](CHANGELOG.md) (every change).
@@ -18,7 +18,7 @@ repository on the maintainer's machine.
 |---|---|
 | What | **domainfinder**: a Python CLI. Give it one root domain, and it lists the other domains the same organization owns or operates, each with a score and its evidence. |
 | Repository | `prisoner881/domainfinder`, public, MIT license. Changes go straight to `main`. |
-| Released version | 1.9.18 |
+| Released version | 1.9.19 |
 | Language / deps | Python ≥ 3.11: httpx, dnspython, tldextract, cryptography, rich, python-dotenv, idna, psycopg (crt.sh's public database). Dev: pytest, respx. |
 | Size | About 8,400 lines in `src/`; about 450 offline tests |
 | Current activity | The first validation run (~100 companies, all 20 NAICS sectors) is complete (section 7). An expansion run is in progress: five new companies per sector, each audited against researched ground truth; every proposed rule is re-run over all prior companies before release (section 8). |
@@ -69,7 +69,7 @@ repository on the maintainer's machine.
   and `tests/test_cli.py` asserts it.
 - **Every code change** updates `docs/CHANGELOG.md` and the README where
   behavior changes, and adds tests in `tests/test_v<version>.py`
-  (`test_v1918.py` for 1.9.18).
+  (`test_v1919.py` for 1.9.19).
 - **No real company names in the repository** (docs, code, tests, commit
   messages). Use the fictional "Zyntara Data Processing, Inc." / `zdp.com`
   and generic descriptions ("a payments processor"). Infrastructure providers
@@ -358,6 +358,11 @@ EOF
   (F3), certificate-history-only links (F5), redacted regions (F7), lazy
   registrar lookups for SEC names (F6), carrier-reassigned networks (F8) and
   certificates not valid for the domain (O7).
+- **1.9.19:** a name whose own nameservers never answer exists when the
+  registry delegates it (D2); NXDOMAIN with a registry RDAP record is
+  "registered, not in DNS", judged on its registration (H1); Constellix's
+  default nameservers are shared; CT certificates expired within the 400-day
+  window read "recently expired" (W1).
 
 ---
 
@@ -423,33 +428,40 @@ EOF
 
 ## 8. Open work
 
-1.9.18 is released. The NAICS expansion (below) is in progress.
+1.9.19 is released. The NAICS expansion (below) is in progress.
 
 ### NAICS expansion (started 2026-12-04)
 - **Method:** the maintainer asked for five more companies per NAICS sector,
-  run sector by sector. Each company is audited against independently
-  researched ground truth, and the tool is improved along the way. Every
-  proposed rule is first re-run over **all prior companies** (the first
-  validation corpus plus every expansion company so far): one full re-run per
-  batch of rules, diffed seed by seed against the previous re-run. A negative
-  side effect is diagnosed, fixed, and the fix goes through the same full
-  re-run. Only then is the release made, with the cache size reported at each
+  then (2026-12-07) ten more: 15 new companies per sector, about 400
+  companies in all. Run sector by sector on the **released** version; each
+  company is audited against independently researched ground truth, and the
+  tool is improved along the way. Every proposed rule is first re-run over
+  **all prior companies** (the first validation corpus plus every expansion
+  company so far), diffed seed by seed against the previous re-run. Fixes are
+  batched: one full re-run every two sectors (about 30 new companies) or once
+  three or more fixes wait. A negative side effect is diagnosed, fixed, and
+  the fix goes through the same full re-run. Cache size is reported at each
   sector and re-run end.
-- **Where it stands at 1.9.18:** sectors 11–23 and part of 31–33 are done
-  (123 companies in the re-run corpus, counting the first validation run's).
-  The 1.9.18 re-run (about 11 hours, no stalls) lost no owned domain to code:
-  the 30 owned→other changes were all real-world drift or a source outage,
-  each checked. Owned rose from 19,326 to 19,407.
-- **Candidates for the next batch** (seen during the 1.9.18 audit, not built):
-  - **H1:** NXDOMAIN is not "unregistered": ask RDAP before dropping a domain
-    that has no DNS answer but is still registered (three cases).
+- **Quota:** HackerTarget's free tier allows about 40–50 queries a day
+  (resetting around 00:00 UTC). The maintainer's expansion runner stops when a
+  company hits the quota (its result is set aside and run again) and resumes
+  the next day. Re-runs are to use cached HackerTarget answers only, so new
+  companies get the quota (planned for the next batch).
+- **Where it stands at 1.9.19:** sectors 11–23 and part of 31–33 are done
+  (123 companies in the re-run corpus). The 1.9.18 and 1.9.19 re-runs lost no
+  owned domain to code: every owned→other change was real-world drift or a
+  source outage (crt.sh's database unreachable, HackerTarget quota), each
+  checked. Owned: 19,326 (1.9.17 corpus) → 19,407 → 19,513.
+- **Candidates for the next batch** (not built):
+  - **Cache-only HackerTarget for re-runs** (see Quota).
+  - **R11:** a lame zone (delegated to the organization's nameservers, which
+    don't serve it) loses its NS answer at random; ask the registry's
+    delegation also when the resolver gave no NS.
   - **R5b:** sibling nameserver hosts during a DNS migration, for reverse NS.
-  - **D2:** retry the SEC-subsidiary existence check on a DNS timeout (two
-    cases; zones whose own nameservers are slow).
-  - **W1:** describe a CT certificate seen within the last 400 days as
-    "recent", not "current".
   - **R10:** a crt.sh query for expired certificates in the organization's
-    name, where the web API's slice and the database's differ.
+    name, where the web API's slice and the database's differ (crt.sh's
+    database is often unreachable; the web API's 10,000-row slice then moves
+    large seeds by a hundred domains either way).
   - **O6:** a certificate issued by a hosting platform (its own `O=`) that is
     valid for the domain should not count as another organization's.
 - **Re-run outages to redo:** seeds whose HackerTarget quota or crt.sh query

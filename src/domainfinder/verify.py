@@ -390,6 +390,9 @@ class Scorer:
         if fp.registered is False:
             add("unregistered", N, "not registered (NXDOMAIN)", 0)
             return ev, flags
+        if fp.not_in_dns:
+            add("not_in_dns", I, "registered, but DNS says the name does not exist (on hold, or its "
+                "delegation removed); only its registration can link it", 0)
 
         # --- redirects ------------------------------------------------------
         hops = chain_domains(fp.web)
@@ -594,17 +597,17 @@ class Scorer:
             # domains (an acquisition, but possibly a joint-venture partner or
             # a client): they show that company controls the domain, not us.
             if hit.current:
-                add("ct_org_acquired", M, f"CT: current certificate O={hit.org}, a name found on {hit.acquired} "
-                    f"(valid to {hit.latest_not_after[:10]})")
+                add("ct_org_acquired", M, f"CT: {_ct_age(hit.latest_not_after)} O={hit.org}, a name found on {hit.acquired} "
+                    f"({_ct_until(hit.latest_not_after)})")
             else:
                 add("ct_org_acquired_historic", W, f"CT: only expired certificates O={hit.org}, a name found on "
                     f"{hit.acquired} (last {hit.latest_not_after[:10]})")
         elif hit and not any(e.kind in ("cert_org", "cert_org_sub") for e in ev):
             if hit.current and self._circular_org(hit.org, d, cand):
-                add("ct_org_sub", S, f"CT: current certificate O={hit.org} (valid to {hit.latest_not_after[:10]}; "
+                add("ct_org_sub", S, f"CT: {_ct_age(hit.latest_not_after)} O={hit.org} ({_ct_until(hit.latest_not_after)}; "
                     f"the subsidiary name it was found from)")
             elif hit.current:
-                add("ct_org_current", S, f"CT: current certificate O={hit.org} (valid to {hit.latest_not_after[:10]})")
+                add("ct_org_current", S, f"CT: {_ct_age(hit.latest_not_after)} O={hit.org} ({_ct_until(hit.latest_not_after)})")
             else:
                 add("ct_org_historic", W, f"CT: only expired certificates O={hit.org} (last {hit.latest_not_after[:10]})")
 
@@ -1311,6 +1314,8 @@ class Scorer:
     def status(self, fp: Fingerprint, flags: dict) -> str:
         if fp.registered is False:
             return "unregistered"
+        if fp.not_in_dns:
+            return "registered, not in DNS"
         if flags.get("parked"):
             return "parked"
         if flags.get("held"):
@@ -1337,6 +1342,23 @@ class Scorer:
             evidence=ev, sources=dict(cand.sources), fingerprint=fp,
         )
 
+
+
+def _ct_expired(not_after: str) -> bool:
+    try:
+        return datetime.date.fromisoformat(not_after[:10]) < datetime.date.today()
+    except ValueError:
+        return False
+
+
+def _ct_age(not_after: str) -> str:
+    """CT hits count as current when they expired within the last 400 days
+    (renewals in progress); say which it is."""
+    return "recently expired certificate" if _ct_expired(not_after) else "current certificate"
+
+
+def _ct_until(not_after: str) -> str:
+    return f"{'expired' if _ct_expired(not_after) else 'valid to'} {not_after[:10]}"
 
 def cert_covers(cert, domain: str) -> bool:
     """Whether a certificate names `domain` or a host under it (SANs, else
