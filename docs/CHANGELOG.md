@@ -5,6 +5,34 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.19 — 2026-12-07
+
+Found by the NAICS expansion's full re-runs. Re-run over every prior company
+(123) before release: no owned domain lost to these changes.
+
+### Fixed
+- **A name whose own nameservers never answer is still registered when the
+  registry delegates it** (D2). The TLD sweeps retried DNS errors and then
+  reported such names as unchecked; SEC subsidiary guesses dropped them on
+  the first timeout. Both now ask the registry's servers directly, and a
+  delegation there means the name exists. The SEC existence check uses the
+  same retrying check as the TLD sweeps.
+- **NXDOMAIN is not "unregistered"** (H1). A domain on hold, or whose
+  delegation was removed, answers NXDOMAIN but is still registered to its
+  holder. When DNS says the name does not exist, the registry's RDAP is
+  asked; a registration found there makes the domain "registered, not in
+  DNS", judged on its registration (`not_in_dns`): a registrant naming the
+  organization makes it owned, another organization's name rejects it.
+- **Constellix's default nameservers are shared** (`constellix.com`,
+  `constellix.net`). Every customer gets the same six hosts; they no longer
+  count as "same dedicated nameservers".
+
+### Changed
+- **A CT certificate that expired within the last 400 days says so** (W1).
+  Such certificates count as current (renewals in progress), but the
+  evidence read "current certificate … valid to" a past date; it now reads
+  "recently expired certificate … expired" that date. Scores are unchanged.
+
 ## 1.9.18 — 2026-12-06
 
 Found by the NAICS expansion: five new companies per sector, each audited

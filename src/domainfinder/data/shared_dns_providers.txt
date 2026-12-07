@@ -14,6 +14,8 @@ registrar-servers.com
 namecheaphosting.com
 name-services.com
 dnsmadeeasy.com
+constellix.com
+constellix.net
 digitalocean.com
 linode.com
 hostgator.com

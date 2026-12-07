@@ -58,10 +58,24 @@ async def registered_names(ctx: SourceContext, names: list[str], parallel: int =
                 return
             if i + 1 < attempts:
                 await asyncio.sleep(pause)
-        if unchecked is not None:
-            unchecked.append(d)
+        errored.append(d)
 
+    errored: list[str] = []
     await asyncio.gather(*(check(d) for d in names))
+    # A name whose own nameservers never answer (lame or slow) is still
+    # registered when the registry delegates it: ask the registry directly.
+    deleg = getattr(ctx.resolver, "delegation_ns", None)
+    for d in list(errored):
+        ok = False
+        if deleg is not None:
+            try:
+                ok = (await deleg(d, suffix(d))).status == "ok"
+            except Exception:  # noqa: BLE001 - an extra check never stops a run
+                ok = False
+        if ok:
+            found.append(d)
+        elif unchecked is not None:
+            unchecked.append(d)
     return sorted(found)
 
 

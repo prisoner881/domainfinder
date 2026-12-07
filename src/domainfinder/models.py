@@ -121,6 +121,9 @@ class Fingerprint:
     domain: str
     brand_label: str = ""
     registered: bool | None = None  # None = unknown
+    # Registered (RDAP) but DNS says the name does not exist: on hold, or
+    # its delegation removed.
+    not_in_dns: bool = False
     ns: list[str] = field(default_factory=list)
     # The registry's delegation, when it differs from `ns` (the zone's own
     # set, or whichever side the resolver returned).

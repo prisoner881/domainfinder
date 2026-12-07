@@ -185,10 +185,8 @@ class EdgarSource(Source):
                 ctx.subsidiary_names.setdefault(g, name)
                 out.setdefault(g, Candidate(domain=g, sources={self.name: f"Exhibit 21: {name}"}))
         ctx.notes.append(f"edgar: {len(out)} guesses from CIK {cik} Exhibit 21")
-        # Only guesses that exist are worth verifying.
-        exist = []
-        for d, c in out.items():
-            ns = await ctx.resolver.query(d, "NS")
-            if ns.status == "ok":
-                exist.append(c)
-        return exist
+        # Only guesses that exist are worth verifying. Same check as the TLD
+        # sweeps: DNS errors are retried, then the registry's delegation asked.
+        from .cctld import registered_names
+        found = set(await registered_names(ctx, list(out), parallel=8))
+        return [c for d, c in out.items() if d in found]
