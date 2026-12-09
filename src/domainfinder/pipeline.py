@@ -33,7 +33,7 @@ from .verify import Scorer, SeedProfile, channel_of, infra_channels, plausible_o
 log = logging.getLogger(__name__)
 
 # When there are more candidates than --max-candidates, verify these first.
-SOURCE_PRIORITY = ["root-check", "manual", "import", "whoisxml", "crtsh-org", "wikidata", "seed-links", "cctld", "gtld", "org-name", "crtsh-san", "hackertarget", "viewdns", "edgar"]
+SOURCE_PRIORITY = ["root-check", "manual", "import", "whoisxml", "domaintools", "crtsh-org", "wikidata", "seed-links", "cctld", "gtld", "org-name", "crtsh-san", "hackertarget", "viewdns", "securitytrails", "edgar"]
 
 
 @dataclass
@@ -358,6 +358,9 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
     # Reverse-NS providers can tell us when the seed's NS set is mass-used.
     ns_shared = False
     for s in active:
+        bind = getattr(s, "bind", None)  # keyed sources' ns_usage() needs the run's HTTP client
+        if bind is not None:
+            bind(ctx.http)
         for h in seed_fp.ns[:2]:
             n = await s.ns_usage(h)
             if n is not None and n > settings.shared_ns_threshold:
