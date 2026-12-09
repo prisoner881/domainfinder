@@ -5,6 +5,86 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.21 — 2026-12-09
+
+Found by the NAICS expansion (agriculture, mining, education, healthcare, arts,
+hotels and restaurants audited against researched footprints). Re-run twice over
+every prior company before release, the second time on the final code: owned
+19,635 → 21,659 on the 123 companies of the 1.9.20 corpus (143 companies in
+all, 22,781 owned). Every owned domain lost was traced: crt.sh's 50,000-row
+limit or database outages, nameserver answers that differ by side, registrars
+that stopped publishing names, sites that changed, bot checks, and one business
+that was sold; none was caused by these rules.
+
+### Added
+- **The organization's exact brand in a zone it administers is owned** (S1).
+  `brand.<tld>` whose SOA contact is at the organization's own domain scored
+  30–55 when nothing else was published. A squatter's zone names the squatter
+  or a DNS service. Not with any contrary evidence, and not for a DNS
+  provider's default contact.
+- The same for `brand.<tld>` whose DMARC reports go to the organization's own
+  account at a DMARC service (D1).
+- **New source `org-name`** (O7): the organization's full names as .com
+  domains, run together and hyphenated.
+- **A valid certificate in the organization's name, at the seed's
+  brand-protection registrar, is enough when seen only in CT logs** (K2);
+  before, the site itself had to serve it. Not with contrary evidence, not for
+  an expired certificate, not for provider seeds.
+- **A filed subsidiary's name with a valid organization certificate is owned**
+  (`subsidiary_cert`, K3): not with an expired one, which a sold subsidiary leaves behind.
+- **The seed's whole nameserver set, or the organization's own nameservers, at its
+  brand-protection registrar is owned**
+  (`ns_registrar`, K5). Not with a certificate in another organization's name: a former
+  parent can still share both.
+- **Past certificates in the organization's name at the seed's brand-protection
+  registrar need review** (`past_cert_registrar`, K4) instead of being rejected.
+- **BrandShelter's nameservers count as a brand-protection registrar's corporate DNS** (B1):
+  Key-Systems' corporate service, like MarkMonitor's and CSC's.
+
+### Fixed
+- **A wrong NXDOMAIN no longer makes a domain "unregistered"** (R12). When the
+  system resolver denies a candidate that its registry delegates (a resolver
+  that synthesizes NXDOMAIN from cached NSEC records of a faulty zone, or that
+  filters), the domain is looked up over DNS-over-HTTPS.
+- **Government-only names linked by certificates alone are rejected** (G1):
+  a contractor's certificate for a host under .gov or .mil (or gov.xx) does not
+  put the domain up for review. Government seeds are not affected.
+- **Long reverse-IP lists are used on the organization's own network** (P1).
+  An address with more than 50 domains was skipped as shared hosting even when
+  its netblock is registered to the organization. Not for provider seeds.
+- **A site that only works on www is read there** (W2): when the bare domain
+  answers with an error or not at all, the www page supplies the links.
+- **The names on the organization's own certificate are followed** (S2). A
+  certificate naming more than three other domains, none of them known yet,
+  was taken for a vendor's shared one even when an owned domain serves it and
+  it was issued to the organization itself. Not for provider seeds.
+- **The seed's exact Cloudflare nameserver pair counts as evidence** (C2):
+  Cloudflare gives an account one pair. Never enough alone, and never one of
+  the infrastructure ties that outweigh another registrant.
+- **SEC subsidiary lists with numbers, descriptions or notes are read** (E1).
+  "7. Example, Inc., a Delaware corporation", "Example LLC (South Carolina)" and
+  "Example, Inc. (a)(b)" gave no name, or one no domain could match; a column
+  of list numbers was taken for the names.
+- **A registrar's privacy mailbox is no longer a shared contact** (K1). Two
+  domains showing the address a registrar publishes for every customer
+  (domain-contact.org, anonymous-registrant@...) counted as having the same
+  registrant contact.
+- **Twelve more privacy services are recognized** (V1); they counted as another
+  organization's registration.
+- **An older complete crt.sh answer beats a truncated one** (R15). When the
+  database fails and the web API stops at 10,000 rows, the last database
+  answer (up to 30 days old) is used, plus the web API's newer certificates.
+- **A refused connection no longer erases a redirect seen days ago** (R14): with
+  no connection at all, the page fetched within the last 7 days is used.
+- **Matching names alone are no longer owned** (N3). A domain whose registrant and
+  copyright notice carry the organization's name, with no other link (registrar,
+  DNS, hosting, certificate, SEC filing, link from the seed), needs review: a
+  namesake in another country looks the same (`name_only`).
+- **A redirect counts even if its target answers too slowly** (R16). When dozens
+  of brand domains redirect to one slow site, their 30 seconds ran out and the
+  redirects already answered were lost. They are kept now; a site that answered
+  nothing in time gets its page from the last 7 days.
+
 ## 1.9.20 — 2026-12-07
 
 Found by the NAICS expansion's full re-runs. Re-run over every prior company

@@ -2,6 +2,8 @@
 addresses (not a CDN, not shared hosting) become candidates; scoring is
 unchanged, so sharing an address alone never makes a domain owned."""
 
+from dataclasses import replace
+
 import httpx
 import respx
 from helpers import seed_fp
@@ -51,7 +53,10 @@ async def test_shared_hosting_address_is_not_used():
     many = "\n".join(f"site{i}.com" for i in range(SHARED_IP_COUNT + 5))
     respx.get("https://api.hackertarget.com/reverseiplookup/").respond(text=many)
     http = Http()
-    ctx = ctx_for(seed=seed_on("203.0.113.7"), http=http)
+    seed = seed_on("203.0.113.7")
+    # Not the organization's own network (there a long list is its own: 1.9.21).
+    seed.netblocks = [replace(OWN, name="QUILLON-WEB", org="Quillon Widgets GmbH")]
+    ctx = ctx_for(seed=seed, http=http)
     assert await HackerTargetReverseIpSource(Settings()).candidates(ctx) == []
     assert any("shared hosting" in n for n in ctx.notes)
     await http.aclose()

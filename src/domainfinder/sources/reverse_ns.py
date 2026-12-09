@@ -10,6 +10,7 @@ from ..data import load as load_data
 from ..domains import registrable
 from ..http import json_answer
 from ..models import Candidate
+from ..provider import CURRENT as PROVIDER
 from ..orgnames import any_match
 from .base import Source, SourceContext, make_candidates
 
@@ -268,9 +269,25 @@ def own_addresses(fp, limit: int = REVERSE_IP_MAX_ADDRESSES, orgs=()) -> list[st
     return out[:limit]
 
 
-async def reverse_ip(http, ips: list[str], notes: list[str], label: str = "hackertarget-ip") -> dict[str, str]:
+def organization_addresses(fp, orgs) -> set[str]:
+    """The domain's IPv4 addresses in a network registered to the organization
+    itself (`orgs`, its names), not to a hosting, cloud or CDN provider."""
+    data = load_data()
+    out = set()
+    for ip in own_addresses(fp, limit=len(fp.a), orgs=orgs):
+        addr = ipaddress.ip_address(ip)
+        nb = next(n for n in fp.netblocks if n.cidr and _contains(n.cidr, addr))
+        if nb.org and any_match(nb.org, orgs) and not data.is_shared_hosting_org(nb.org):
+            out.add(ip)
+    return out
+
+
+async def reverse_ip(http, ips: list[str], notes: list[str], label: str = "hackertarget-ip",
+                     own: set[str] = frozenset()) -> dict[str, str]:
     """Registrable domains HackerTarget lists on each address ({domain: ip}),
-    leaving out addresses that serve SHARED_IP_COUNT or more domains."""
+    leaving out addresses that serve SHARED_IP_COUNT or more domains, unless
+    the address is in the organization's own network (`own`): a company puts
+    hundreds of its registrations on one redirect server."""
     out: dict[str, str] = {}
     for ip in ips:
         r = await http.get("https://api.hackertarget.com/reverseiplookup/", params={"q": ip}, ttl=TTL,
@@ -282,7 +299,9 @@ async def reverse_ip(http, ips: list[str], notes: list[str], label: str = "hacke
             notes.append(f"{label}: {ip}: {body[:80] or r.status}")
             break
         found = {d for d in (registrable(x.strip()) for x in body.splitlines()) if d}
-        if len(found) >= SHARED_IP_COUNT:
+        if len(found) >= SHARED_IP_COUNT and ip in own:
+            notes.append(f"{label}: {ip} hosts {len(found)}+ domains, in the organization's own network: used")
+        elif len(found) >= SHARED_IP_COUNT:
             notes.append(f"{label}: {ip} hosts {len(found)}+ domains: shared hosting, not used")
             continue
         for d in found:
@@ -343,7 +362,9 @@ class HackerTargetReverseIpSource(Source):
                              "(CDN, cloud, hosting or unknown); reverse IP skipped")
             return []
         ctx.reverse_ip_done.update(ips)
-        doms = set(await reverse_ip(ctx.http, ips, ctx.notes))
+        provider = PROVIDER.get()
+        own = set() if provider and provider.active else organization_addresses(ctx.seed, list(ctx.org_names))
+        doms = set(await reverse_ip(ctx.http, ips, ctx.notes, own=own))
         doms.discard(ctx.seed.domain)
         ctx.notes.append(f"hackertarget-ip: {len(doms)} other domains on the seed's address(es) {', '.join(ips)}")
         return make_candidates(sorted(doms), self.name, ctx.seed.domain, "hosted on the seed's IP address")

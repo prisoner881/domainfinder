@@ -37,6 +37,12 @@ LEGAL_FORM_END = re.compile(
     r"\b(?:inc|incorporated|llc|l\.l\.c|llp|lp|l\.p|ltd|limited|corp|corporation|co|company|gmbh|ag|s\.?a|"
     r"s\.?a\.?s|s\.?r\.?l|b\.?v|n\.?v|plc|pty|pte|oy|ab|a/s|aps|kk|ltda|s\.?de\s+r\.?l\.?(?:\s+de\s+c\.?v)?)\.?$",
     re.I)
+# What filers write around a name in the same cell: a list number before it,
+# and after it the legal description (", a Delaware corporation") or, behind
+# the legal form, bracketed notes ("LLC (South Carolina)", "Inc. (a)(b)", "Inc. 2,3").
+LIST_NUMBER = re.compile(r"^\(?\d{1,4}[.)]\s+(?=\S)")
+DESCRIPTION = re.compile(r",\s+an?\s+.{0,80}?\b(?:corporation|company|partnership|trust|association)\.?$", re.I)
+NOTES_END = re.compile(r"(?:\s*\([^()]*\)|\s+\d{1,2}(?:,\s?\d{1,2})*)+\s*$")
 ROW = re.compile(r"<tr[^>]*>(.*?)</tr>", re.I | re.S)
 TABLE = re.compile(r"<table[^>]*>(.*?)</table>", re.I | re.S)
 
@@ -45,11 +51,20 @@ def _text(cell: str) -> str:
     return " ".join(htmllib.unescape(TAG.sub(" ", cell)).split())
 
 
+def _bare_name(text: str) -> str:
+    """A listed name without its list number, description and notes."""
+    text = DESCRIPTION.sub("", LIST_NUMBER.sub("", text))
+    bare = NOTES_END.sub("", text)
+    return bare if LEGAL_FORM_END.search(bare) else text
+
+
 def _name_column(rows: list[list[str]]) -> int:
     """The leftmost column that is regularly filled in. Later columns hold the
-    jurisdiction or ownership; empty leading columns are layout spacers."""
+    jurisdiction or ownership; empty leading columns are layout spacers, and a
+    column of list numbers ("1.", "2.") holds no names."""
     width = max(len(r) for r in rows)
-    filled = [sum(1 for r in rows if i < len(r) and r[i]) for i in range(width)]
+    filled = [sum(1 for r in rows if i < len(r) and re.search(r"[^\W\d_]{2}", r[i]))
+              for i in range(width)]
     best = max(filled)
     return next(i for i, n in enumerate(filled) if n >= best / 2)
 
@@ -72,9 +87,10 @@ def subsidiary_names(doc: str) -> list[str]:
         # No table: one name per block, and only blocks that read as a company
         # (jurisdictions, percentages and headings carry no legal form).
         text = BLOCK_BREAK.sub("\n", NON_TEXT.sub(" ", doc))
-        cells = [b for b in (_text(x) for x in text.split("\n")) if LEGAL_FORM_END.search(b)]
+        cells = [b for b in (_text(x) for x in text.split("\n")) 
+                 if LEGAL_FORM_END.search(b) or LEGAL_FORM_END.search(_bare_name(b))]
     for raw in cells:
-        text = " ".join(htmllib.unescape(TAG.sub(" ", raw)).split())
+        text = _bare_name(_text(raw))
         if not (3 <= len(text) <= 90) or NOT_NAMES.match(text):
             continue
         if not re.search(r"[A-Za-z]{3}", text):

@@ -11,3 +11,10 @@ ns:markmonitor.com markmonitor
 ns:markmonitor.zone markmonitor
 ns:cscdns.net csc
 ns:gcd-dns.com godaddy
+# BrandShelter: the corporate service of Key-Systems ("key" is the word
+# matched in that registrar's name); its retail DNS runs elsewhere.
+ns:brandshelter.com key
+ns:brandshelter.de key
+ns:brandshelter.info key
+ns:brandshelter.net key
+ns:brandshelter.us key

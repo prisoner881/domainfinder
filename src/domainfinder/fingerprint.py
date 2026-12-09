@@ -13,7 +13,7 @@ from .collectors.web import collect_web
 from .collectors.whois import whois_lookup
 from .data import load as load_data
 from .dns import Resolver
-from .domains import label
+from .domains import label, suffix
 from .http import Http
 from .models import Fingerprint
 from .orgnames import is_meaningful
@@ -34,6 +34,13 @@ class Collectors:
 async def fingerprint(domain: str, c: Collectors, *, web: bool = True, rdap: bool = True) -> Fingerprint:
     fp = Fingerprint(domain=domain, brand_label=label(domain))
     await collect_dns(fp, c.resolver)
+    if fp.registered is False:
+        recheck = getattr(c.resolver, "recheck_nxdomain", None)
+        if recheck is not None and await recheck(domain, suffix(domain)):
+            again = Fingerprint(domain=domain, brand_label=label(domain))
+            await collect_dns(again, c.resolver)
+            if again.registered:
+                fp = again
     apex_resolves = fp.apex_resolves
     if fp.registered is False:
         # NXDOMAIN is not "unregistered": a domain on hold, or whose

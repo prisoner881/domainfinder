@@ -86,6 +86,7 @@ class Resolver:
         self._effective: str | None = None if mode == "auto" else mode
         self._auth_failures = 0  # consecutive failed authoritative NS lookups
         self.auth_max_failures = 5
+        self._doh_zones: set[str] = set()  # zones the system resolver wrongly called nonexistent
 
     async def _system(self, name: str, rtype: str) -> DnsAnswer:
         import dns.asyncresolver
@@ -293,8 +294,30 @@ class Resolver:
         ttl = ans.ttl or DEFAULT_TTL
         self.cache.set(key, {"a": ans.__dict__, "exp": time.time() + ttl})
 
+    async def recheck_nxdomain(self, domain: str, parent: str) -> bool:
+        """After the system resolver said `domain` does not exist: True when
+        its registry delegates it, and the domain's names are then asked over
+        DNS-over-HTTPS. A resolver can wrongly deny existing names (a filter, or
+        NXDOMAIN synthesized from cached NSEC records of a faulty zone)."""
+        if await self._pick_mode() != "system" or domain in self._doh_zones:
+            return False
+        if (await self.delegation_ns(domain, parent)).status != "ok":
+            return False
+        self._doh_zones.add(domain)
+        return True
+
     async def query(self, name: str, rtype: str) -> DnsAnswer:
         rtype = rtype.upper()
+        if self._doh_zones:
+            n = name.lower().rstrip(".")
+            if any(n == z or n.endswith("." + z) for z in self._doh_zones):
+                key = f"dns-doh {n} {rtype}"
+                cached = self._cached(key)
+                if cached is None:
+                    cached = await self._doh(n, rtype)
+                    if cached.status != "error":
+                        self._store(key, cached)
+                return cached
         key = f"dns {name.lower()} {rtype}"
         cached = self._cached(key)
         if cached is not None:

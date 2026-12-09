@@ -1,6 +1,6 @@
 # domainfinder: project handoff
 
-As of 2026-12-07 (release 1.9.20). This document is for whoever picks up
+As of 2026-12-09 (release 1.9.21). This document is for whoever picks up
 development next: a new Claude Code session, a cloud session or a person. Read
 it once in full, then use it as a reference alongside [README.md](README.md)
 (behavior) and [CHANGELOG.md](CHANGELOG.md) (every change).
@@ -18,7 +18,7 @@ repository on the maintainer's machine.
 |---|---|
 | What | **domainfinder**: a Python CLI. Give it one root domain, and it lists the other domains the same organization owns or operates, each with a score and its evidence. |
 | Repository | `prisoner881/domainfinder`, public, MIT license. Changes go straight to `main`. |
-| Released version | 1.9.20 |
+| Released version | 1.9.21 |
 | Language / deps | Python ≥ 3.11: httpx, dnspython, tldextract, cryptography, rich, python-dotenv, idna, psycopg (crt.sh's public database). Dev: pytest, respx. |
 | Size | About 8,400 lines in `src/`; about 450 offline tests |
 | Current activity | The first validation run (~100 companies, all 20 NAICS sectors) is complete (section 7). An expansion run is in progress: five new companies per sector, each audited against researched ground truth; every proposed rule is re-run over all prior companies before release (section 8). |
@@ -69,7 +69,7 @@ repository on the maintainer's machine.
   and `tests/test_cli.py` asserts it.
 - **Every code change** updates `docs/CHANGELOG.md` and the README where
   behavior changes, and adds tests in `tests/test_v<version>.py`
-  (`test_v1919.py` for 1.9.19, `test_v1920.py` for 1.9.20).
+  (`test_v1920.py` for 1.9.20, `test_v1921.py` for 1.9.21).
 - **No real company names in the repository** (docs, code, tests, commit
   messages). Use the fictional "Zyntara Data Processing, Inc." / `zdp.com`
   and generic descriptions ("a payments processor"). Infrastructure providers
@@ -366,6 +366,20 @@ EOF
 - **1.9.20:** HackerTarget can be answered from the cache only
   (`DOMAINFINDER_HACKERTARGET_CACHE_ONLY`, for re-runs); a candidate the
   resolver gave no NS answer (a lame zone) gets its registry delegation (R11).
+- **1.9.21:** exact brand in a zone or DMARC account the organization runs
+  (S1, D1); valid CT certificate with the brand-protection registrar or an
+  SEC-filed subsidiary's name (K2, K3); the seed's nameserver set or past
+  certificates with that registrar (K5 owned, K4 review); the seed's Cloudflare pair (C2); new
+  source `org-name` (O7); reverse IP without a cap on the organization's own
+  network (P1); wrong NXDOMAINs rechecked (R12); www pages (W2) and recent
+  pages (R14) stand in for a failing site; SEC exhibit names cleaned (E1);
+  an older crt.sh database answer instead of a truncated web one (R15);
+  answered redirects kept when their target is too slow (R16);
+  name-only matches need review (N3);
+  registrar privacy mailboxes are no shared contact (K1); more privacy services
+  (V1); names on the organization's own certificate (S2);
+  BrandShelter as corporate DNS (B1); no .gov/.mil names from
+  certificates alone (G1).
 
 ---
 
@@ -431,7 +445,7 @@ EOF
 
 ## 8. Open work
 
-1.9.20 is released. The NAICS expansion (below) is in progress.
+1.9.21 is released. The NAICS expansion (below) is in progress.
 
 ### NAICS expansion (started 2026-12-04)
 - **Method:** the maintainer asked for five more companies per NAICS sector,
@@ -446,27 +460,58 @@ EOF
   the fix goes through the same full re-run. Cache size is reported at each
   sector and re-run end.
 - **Quota:** HackerTarget's free tier allows about 40–50 queries a day
-  (resetting around 00:00 UTC). The maintainer's expansion runner stops when a
+  (resetting around 01:00 UTC). The maintainer's expansion runner stops when a
   company hits the quota (its result is set aside and run again) and resumes
   the next day. Re-runs use cached HackerTarget answers only (1.9.20), so new
   companies get the quota. The runners resume by themselves after a crash or
   reboot (each result is renamed into place only when complete).
-- **Where it stands at 1.9.20:** sectors 11–23 and part of 31–33 are done
-  (123 companies in the re-run corpus). The 1.9.18, 1.9.19 and 1.9.20 re-runs
-  lost no owned domain to code: every owned→other change was real-world
-  drift or a source outage (crt.sh's database unreachable, HackerTarget
-  quota), each checked. Owned: 19,326 (1.9.17 corpus) → 19,407 → 19,513 →
-  19,635.
+- **Where it stands at 1.9.21:** the original corpus (sectors 11–23 and part
+  of 31–33, 123 companies) plus the expansion's new companies so far (143 in
+  the re-run corpus, plus 6 utilities run on 1.9.20). The 1.9.18 to 1.9.21
+  re-runs lost no owned domain to code: every owned→other change was
+  real-world drift or a source outage (crt.sh's database unreachable or its
+  row limit, HackerTarget quota, bot checks), each checked. Owned on the 123:
+  19,326 (1.9.17) → 19,407 → 19,513 → 19,635 → 21,659.
 - **Candidates for the next batch** (not built):
-  - **R12:** an NXDOMAIN from the resolver while the registry delegates the
-    name (a filtering public resolver, such as one that blocks names on a
-    threat list, says NXDOMAIN for names that exist): read the delegation and
-    ask the delegated nameservers before calling the name unregistered.
+  - **Q1:** an owned domain redirects to a domain in review that already has
+    strong control evidence and nothing against it: owned. Watch businesses
+    that were sold.
+  - **B2:** the corporate DNS of Com Laude and SafeNames, as BrandShelter's (B1).
+  - **S3:** the second pass is one hop, so certificates served by domains it
+    found are not read for names. Follow those issued to the organization and
+    served by an owned domain once more (one rental company: about 45 country
+    sites missing). Watch franchisees and licensees.
+  - **N2:** a domain delegated only to another organization's own nameservers
+    (a spun-off business, a client's portal the seed runs) should not be owned
+    without registration evidence. The nameservers' domain must first be shown
+    to be another organization's: many seeds run theirs under an unrelated name.
+  - **L1:** follow the seed's own brand pages for links, not only the homepage.
+  - **N1:** organization names from EDGAR or GLEIF when the seed shows none.
   - **R13:** when the resolver returns the registry's NS set, the zone's own
     set (a brand-protection registrar's DNS) is not seen; read both where
-    they can differ.
-  - **G1:** a company seed cannot own a government-only name (.gov, .mil and
-    the like); a contractor's certificate on one should not put it in review.
+    they can differ. It also drops reverse-NS finds at random (the registry
+    lists only part of the seed's set): accept a subset there when the zone
+    administrator is the organization's.
+    The SOA primary gives it away: when it lies outside the NS set's domains,
+    read the zone's own set. Cost 6 owned names in the 1.9.21 re-run.
+  - **T3:** a crt.sh database search that hits the 50,000-row limit returns an
+    arbitrary part (LIMIT without ORDER BY), so a large organization's names come
+    and go between runs. Merge the previous cached answer, or split the search.
+    11 of the first 87 companies in the 1.9.21 re-run hit the limit.
+  - **T4:** a test domain pointed at 1.1.1.1 serves Cloudflare's certificate, so
+    cloudflare-dns.com "shares its key" (review). Use a served key as a link
+    only when that certificate covers the owned domain.
+  - **T5:** Pantheon gives all its customers' certificates one key, so strangers
+    hosted there "share" an owned domain's key (2 false review rows over all
+    saved results, no false owned). No key evidence between sites on it.
+  - **O8:** `org-name` drops words like "International" before guessing, so a
+    company called "<Brand> International" never gets brandinternational.com.
+    Guess once with them too.
+  - **R17:** a bot check served with HTTP 200 ("One moment, please ... your
+    request is being verified") replaces the site's page and its evidence for
+    that run. The same for a 403 where a page was served days ago (a seed's homepage
+    lost its links this way). Recognize it and use the page from the last 7 days, as R14 does;
+    never try to get past it.
   - **R5b:** sibling nameserver hosts during a DNS migration, for reverse NS.
   - **R10:** a crt.sh query for expired certificates in the organization's
     name, where the web API's slice and the database's differ (crt.sh's
