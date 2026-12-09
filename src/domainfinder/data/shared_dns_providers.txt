@@ -94,3 +94,8 @@ comlaude-dns.com
 comlaude-dns.net
 comlaude-dns.eu
 safenames.net
+brandshelter.com
+brandshelter.de
+brandshelter.info
+brandshelter.net
+brandshelter.us

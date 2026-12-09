@@ -7,10 +7,12 @@ import asyncio
 from ..data import load as load_data
 from ..domains import suffix
 from ..models import Candidate
+from ..orgnames import normalize
 from .base import Source, SourceContext
 
 IANA_TLDS = "https://data.iana.org/TLD/tlds-alpha-by-domain.txt"
 IANA_TTL = 7 * 86400
+MAX_ORG_NAMES = 20
 
 
 def permutations(labels: list[str], seed: str, suffixes: list[str]) -> list[str]:
@@ -116,6 +118,34 @@ class GTldSource(_TldSweep):
                 return [t for t in tlds if t not in covered]
             ctx.notes.append("gtld: IANA TLD list unavailable; using the common generic TLDs")
         return [t for t in data.gtlds if t not in covered]
+
+
+def name_guesses(org_names: list[str], seed: str) -> list[str]:
+    """The organization's full names as .com domains, run together and
+    hyphenated: 'Zyntara Data Processing, Inc.' → zyntaradataprocessing.com,
+    zyntara-data-processing.com. One-word names are the brand sweeps' job."""
+    out: list[str] = []
+    for name in org_names:
+        toks = normalize(name).split()
+        for words in (toks, [t for t in toks if t != "and"]):
+            if not 2 <= len(words) <= 5:
+                continue
+            for lab in ("".join(words), "-".join(words)):
+                d = f"{lab}.com"
+                if 6 <= len(lab) <= 40 and d != seed and d not in out:
+                    out.append(d)
+    return out
+
+
+class OrgNameSource(Source):
+    name = "org-name"
+    description = "the organization's full names as .com domains, run together and hyphenated"
+
+    async def candidates(self, ctx: SourceContext) -> list[Candidate]:
+        names = name_guesses(ctx.org_names[:MAX_ORG_NAMES], ctx.seed.domain)
+        found = await registered_names(ctx, names)
+        ctx.notes.append(f"org-name: {len(found)} of {len(names)} spellings of the organization's names are registered")
+        return [Candidate(domain=d, sources={self.name: "the organization's name"}) for d in found]
 
 
 async def iana_tlds(ctx: SourceContext) -> list[str]:

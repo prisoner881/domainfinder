@@ -67,14 +67,17 @@ async def crtsh_json(http: Http, params: dict[str, str], timeout: float) -> CtRo
         if rows is not None:
             http.cache.set(key, rows)
             return CtRows(rows, "database", db.limit)
-    rows = await _crtsh_web(http, params, timeout)
-    if rows is None and db is not None:
-        # Both routes failed: an expired database answer beats none.
+    found = await _crtsh_web(http, params, timeout)
+    web = None if found is None else CtRows(found, "web", WEB_CAP)
+    if db is not None and (web is None or web.truncated):
+        # An expired database answer beats none. It also beats a web answer
+        # cut off at its row limit, which adds the certificates issued since.
         stale = http.cache.get_stale(f"CTDB {db.limit} " + json.dumps(params, sort_keys=True))
         if stale is not None and isinstance(stale[0], list):
             http.stale_hosts["crt.sh (database)"] += 1
-            return CtRows(stale[0], "database", db.limit)
-    return None if rows is None else CtRows(rows, "web", WEB_CAP)
+            ids = {r.get("id") for r in stale[0]}
+            return CtRows([*stale[0], *(r for r in web or () if r.get("id") not in ids)], "database", db.limit)
+    return web
 
 
 async def _crtsh_web(http: Http, params: dict[str, str], timeout: float) -> list[dict] | None:

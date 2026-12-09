@@ -33,7 +33,7 @@ from .verify import Scorer, SeedProfile, channel_of, infra_channels, plausible_o
 log = logging.getLogger(__name__)
 
 # When there are more candidates than --max-candidates, verify these first.
-SOURCE_PRIORITY = ["root-check", "manual", "import", "whoisxml", "crtsh-org", "wikidata", "seed-links", "cctld", "gtld", "crtsh-san", "hackertarget", "viewdns", "edgar"]
+SOURCE_PRIORITY = ["root-check", "manual", "import", "whoisxml", "crtsh-org", "wikidata", "seed-links", "cctld", "gtld", "org-name", "crtsh-san", "hackertarget", "viewdns", "edgar"]
 
 
 @dataclass
@@ -517,7 +517,7 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
     if settings.hackertarget and pseudo_on("hackertarget-ip"):
         # The seed itself is often behind a CDN while its owned sites share
         # its own web server: ask about the addresses owned domains share most.
-        from .sources.reverse_ns import REVERSE_IP_MAX_ADDRESSES, own_addresses, reverse_ip
+        from .sources.reverse_ns import REVERSE_IP_MAX_ADDRESSES, organization_addresses, own_addresses, reverse_ip
 
         fps = {fp.domain: fp for fp, _ in items}
         counts = Counter(ip for r in hop_from if r.classification is Classification.OWNED and r.domain in fps
@@ -526,7 +526,10 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
         ips = [ip for ip, n in counts.most_common(REVERSE_IP_MAX_ADDRESSES) if n >= 2]
         if ips:
             ctx.reverse_ip_done.update(ips)
-            found = await reverse_ip(collectors.http, ips, ctx.notes)
+            own = set() if scorer._provider_seed() else {
+                ip for r in hop_from if r.classification is Classification.OWNED and r.domain in fps
+                for ip in organization_addresses(fps[r.domain], scorer.seed.org_names)}
+            found = await reverse_ip(collectors.http, ips, ctx.notes, own=own)
             fresh = {d: ip for d, ip in found.items() if d not in known and d != seed}
             for d, ip in fresh.items():
                 c = Candidate(domain=d, sources={"hackertarget-ip": f"hosted on {ip}, an address of owned domains"})
@@ -599,7 +602,7 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
     if not settings.csp_discovery:
         disabled["csp"] = "turned off (--no-csp)"
     for c in hop_candidates(hop_from, known, seed, use_csp=use_csp, use_certs=pseudo_on("cert-san"),
-                            use_redirects=pseudo_on("redirect-target")):
+                            use_redirects=pseudo_on("redirect-target"), org_certs=not scorer._provider_seed()):
         if c.domain in second:
             for k, v in c.sources.items():
                 second[c.domain].add_source(k, v)
@@ -907,7 +910,7 @@ def cache_note(http) -> str:
 
 
 def hop_candidates(results: list[Result], known: set[str], seed: str, *, use_csp: bool = True,
-                   use_certs: bool = True, use_redirects: bool = True) -> list[Candidate]:
+                   use_certs: bool = True, use_redirects: bool = True, org_certs: bool = True) -> list[Candidate]:
     """Candidates named in the CSP header (own page only) or on the TLS
     certificate of owned and needs-review results, and the redirect targets
     of owned results."""
@@ -949,8 +952,13 @@ def hop_candidates(results: list[Result], known: set[str], seed: str, *, use_csp
             # A certificate naming several other domains, none of them known
             # to be ours, is a shared one (a CDN, or a vendor hosting the
             # site): its names are the vendor's customers, not sister domains.
+            # Not when an owned domain serves it and a CA issued it to the
+            # organization itself (`org_certs`; a provider's own certificate
+            # can name its customers).
+            issued_to_org = org_certs and r.classification is Classification.OWNED and any(
+                e.kind in ("cert_org", "cert_org_sub") and e.points > 0 for e in r.evidence)
             others = {registrable(x) for x in cert.sans} - {None, r.domain}
-            shared = len(others) > 50 or (len(others) > 3 and not others & ours)
+            shared = len(others) > 50 or (len(others) > 3 and not others & ours and not issued_to_org)
             if not shared:
                 add(make_candidates(cert.sans, "cert-san", seed, f"on the TLS certificate of {r.domain}"))
     return list(found.values())

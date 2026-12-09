@@ -49,7 +49,7 @@ def test_shared_hosting_nameservers_are_ignored():
     r = Scorer(s).score(fp("random.com", ns=["ada.ns.cloudflare.com", "bob.ns.cloudflare.com"]),
                         cand("random.com"), set())
     assert r.classification is C.REJECTED
-    assert "ns_set" not in kinds(r) and "ns_shared" in kinds(r)
+    assert "ns_set" not in kinds(r) and "ns_pair_only" in kinds(r)  # the pair alone: not enough (1.9.21)
 
 
 def test_org_netblock_counts_but_cdn_netblock_does_not():
