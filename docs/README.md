@@ -10,7 +10,7 @@ No public source lists everything a company owns, so the tool does not try to be
 
 Current version: **1.7.4** (see [CHANGELOG.md](CHANGELOG.md)). Every run starts with a small framed banner naming the tool and its version, printed on stderr so `--json` output stays clean. When stderr isn't a terminal (logs, pipes, CI), the banner is the plain line `domainfinder 1.7.4`. `domainfinder --version` prints that line too.
 
-Free sources work out of the box. WhoisXML API's reverse WHOIS turns on with an API key (a free account includes 500 credits). SecurityTrails and DomainTools are built in as switched-off stubs that turn on once their keys are configured.
+Free sources work out of the box. WhoisXML API's reverse WHOIS turns on with an API key (a free account includes 500 credits). SecurityTrails and DomainTools turn on with their API keys; without a key they send no request and change nothing.
 
 ## Validation
 
@@ -202,9 +202,9 @@ Every crt.sh search (`crtsh-org`, `crtsh-san`, `acq-ct`, and the seed's organiza
 | `hackertarget-ns` | ✓ | Second pass: reverse NS on nameserver hosts under an owned domain that owned domains use but the seed no longer does (the seed moved to a DNS provider): at most two hosts, the most used first; a host serving 100+ domains is skipped. Shares HackerTarget's quota. |
 | `hackertarget-ip` | ✓ | Reverse IP (`reverseiplookup`) on up to two of the seed's own web addresses: domains served from the same server become candidates (sites moved off the seed's DNS onto its hosting, acquired brands redirected from the seed's servers). Only addresses in a netblock registered to an organization of its own are used: not a CDN or web-protection network (Cloudflare, CloudFront, Akamai, Fastly, Sucuri, Imperva, …), not a cloud or hosting provider, and not an address whose netblock is unknown. An address serving 50 or more domains still counts as shared hosting and is not used. Candidates are scored like any other: a shared address alone never makes a domain owned. The second pass also asks about the (at most two) non-CDN addresses shared by at least two owned domains, since the seed itself is often behind a CDN while the company's own server hosts its other sites. Shares HackerTarget's quota and its `--no-hackertarget` switch. |
 | `viewdns` | free key | Reverse NS and reverse MX. Needs `VIEWDNS_API_KEY`. |
-| `securitytrails` | paid | Stub: reverse WHOIS / NS / MX, associated domains. |
+| `securitytrails` | paid key | Reverse WHOIS on the organization's names, SecurityTrails' associated domains, reverse NS on the seed's own nameservers and reverse MX on its own mail hosts. Domains carry no evidence of their own: verification decides. See [SecurityTrails and DomainTools](#securitytrails-and-domaintools). |
 | `whoisxml` | free key / paid | Reverse WHOIS: domains whose registrant organization is *exactly* the seed's (plus punctuation variants), in current and historic WHOIS. A current match is strong evidence; a historic-only match is weak. See [WhoisXML reverse WHOIS](#whoisxml-reverse-whois). |
-| `domaintools` | paid | Stub: Iris reverse WHOIS, NS/IP/email pivots, passive DNS. |
+| `domaintools` | paid key | Iris Investigate: reverse WHOIS (kept only where the registrant organization is exactly the seed's: strong evidence, like a current WhoisXML match), WHOIS/SOA e-mail at the seed's domain, and NS pivots on its own nameservers. |
 
 ### 3. Scoring
 
@@ -301,9 +301,18 @@ DOMAINTOOLS_API_USERNAME=...
 DOMAINTOOLS_API_KEY=...
 ```
 
-`domainfinder --list-sources` shows which providers are on. SecurityTrails and DomainTools in `src/domainfinder/sources/paid.py` are stubs today: each docstring lists the endpoints a full implementation would call. To implement one, fill in `candidates()`; for reverse-NS providers, also fill in `ns_usage()` so the shared-NS threshold works. Domains a source returns go through the same verification as every other candidate, so a paid source cannot add unverified domains. Keys are never logged, and `Settings` hides them from its `repr`. Follow each provider's terms on storing and redistributing data.
+`domainfinder --list-sources` shows which providers are on. A source whose key is not set is off: it sends no request, and the run's output is exactly what it would be without it. Domains a source returns go through the same verification as every other candidate, so a paid source cannot add unverified domains. Keys are never logged, and `Settings` hides them from its `repr`. Follow each provider's terms on storing and redistributing data.
 
 To add any other source, subclass `sources.base.Source` and list it in `sources/__init__.py`.
+
+### SecurityTrails and DomainTools
+
+Both live in `src/domainfinder/sources/paid.py` and turn on only with a key: `SECURITYTRAILS_API_KEY`, and `DOMAINTOOLS_API_KEY` (with `DOMAINTOOLS_API_USERNAME` as well, requests are HMAC-SHA256 signed and the key itself is never sent; without it the key goes in the `X-Api-Key` header). Keys travel in headers or signatures, never in a URL, the cache or a note.
+
+* **Searches:** reverse WHOIS on the first two organization names; SecurityTrails' associated domains; reverse NS on the seed's own nameservers (a whole managed-DNS set is intersected, as with HackerTarget; a host serving 200+ domains is shared DNS and its domains are not used); SecurityTrails reverse MX on the seed's own mail hosts; DomainTools WHOIS/SOA e-mail at the seed's domain.
+* **Credit use:** only the first page of each search is fetched (SecurityTrails: 100 domains, DomainTools: 500), and answers are cached for 7 days, so re-running a seed spends nothing. A bad key or an exhausted plan stops the source after the first failure.
+* **Evidence:** DomainTools matches registrant organizations by substring, so a result is kept only when its registrant organization is exactly one of the seed's names after normalization; it then carries `whois_org` (strong, 60). Everything else is a plain candidate, verified like any other.
+* **Shared NS:** both implement `ns_usage()`, so an NS host serving more than `DOMAINFINDER_SHARED_NS_THRESHOLD` domains turns NS-set matching off, as described under Scoring.
 
 ### WhoisXML reverse WHOIS
 
@@ -358,7 +367,7 @@ If you set a shorter lifetime, a few sources still keep their answers longer, be
 | Source | Kept at least | Why |
 |---|---|---|
 | crt.sh certificates (downloaded by ID), IANA's WHOIS-server list | 30 days | Never change |
-| RDAP bootstrap files, WHOIS (port 43), HackerTarget, ViewDNS, Wikidata, SEC EDGAR, WhoisXML, GLEIF, IANA TLD list | 7 days | Small quotas, paid credits, robot policies, or slow |
+| RDAP bootstrap files, WHOIS (port 43), HackerTarget, ViewDNS, Wikidata, SEC EDGAR, WhoisXML, SecurityTrails, DomainTools, GLEIF, IANA TLD list | 7 days | Small quotas, paid credits, robot policies, or slow |
 | RDAP domain answers, crt.sh searches | 3 days (IP networks 6) | Rate limits on bulk lookups |
 
 Live TLS certificates are fetched on every run; they aren't cached.

@@ -59,7 +59,9 @@ repository on the maintainer's machine.
 - **Approved features:** homepage copyright footer (1.8.0) and reverse-IP
   source (1.9.0).
 - **Rejected features:** crawling site pages beyond the homepage (the tool is
-  not a page crawler), and paid API keys (free-quota misses are accepted).
+  not a page crawler). Paid API keys are never required (free-quota misses are
+  accepted), but SecurityTrails and DomainTools are implemented, inert unless
+  a key is set (maintainer's request, 2026-12-09).
 - **Rejected design** (built and reverted): "subsidiary names match only
   equal-or-more-specific names".
 
@@ -144,7 +146,7 @@ seed domain
 | `hackertarget` | on | Reverse NS; capped lists merged and DNS-checked |
 | `hackertarget-ip` | on | Reverse IP, only on the organization's own networks |
 | `hackertarget-ns` | on | Second pass (1.9.18): reverse NS on the organization's own nameserver hosts that the seed no longer uses |
-| `viewdns`, `whoisxml`, `securitytrails`, `domaintools` | key needed | Optional; the last two are stubs |
+| `viewdns`, `whoisxml`, `securitytrails`, `domaintools` | key needed | Optional; completely inert without a key (unreleased: SecurityTrails and DomainTools implemented, previously stubs) |
 
 ### Scoring (details in README "Scoring" and "Evidence channels")
 - **Weighted evidence kinds** (`verify.WEIGHTS`), each with a strength. For

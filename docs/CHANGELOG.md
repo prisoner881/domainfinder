@@ -5,7 +5,26 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
-## 1.9.20 — 2026-12-07
+## Unreleased
+
+### Added
+- **SecurityTrails and DomainTools sources** (previously stubs). Completely
+  inert without their keys: no request is sent and results are identical.
+  - **SecurityTrails** (`SECURITYTRAILS_API_KEY`): reverse WHOIS on the
+    organization's names, associated domains, reverse NS on the seed's own
+    nameservers, reverse MX on its own mail hosts. Its domains are plain
+    candidates.
+  - **DomainTools Iris Investigate** (`DOMAINTOOLS_API_KEY`, optionally
+    `DOMAINTOOLS_API_USERNAME` for HMAC signing): reverse WHOIS kept only
+    where the registrant organization is exactly the seed's (then `whois_org`,
+    strong), WHOIS/SOA e-mail at the seed's domain, NS pivots.
+  - Both: first page only, 7-day cache, keys never in URLs, the cache or
+    notes; `ns_usage()` feeds the shared-NS threshold; a failure stops the
+    source rather than repeating it.
+- `Http.get(cache_params=...)` and `Http.post_json(headers=...)`, so signed or
+  header-authenticated requests cache without their secrets.
+
+
 
 Found by the NAICS expansion's full re-runs. Re-run over every prior company
 (123) before release: owned 19,513 → 19,635; every owned domain lost was
