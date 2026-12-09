@@ -30,3 +30,21 @@ non-public data
 please query the rdds
 domain licenses limited
 registry services, llc
+# Contact mailboxes that registrars publish for every customer
+domain-contact.org
+anonymous-registrant
+internationaladmin.com
+networksolutionsprivateregistration
+# Privacy services named after themselves
+private by design
+privacy hero
+namebrightprivacy
+privacy protect
+knock knock whois
+whoisprotection
+whois protection
+shield whois
+myprivacy.net
+privatename services
+privacy & trustee services
+jewella privacy

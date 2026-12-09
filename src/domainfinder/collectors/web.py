@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html as htmllib
 import re
+from dataclasses import dataclass, field
 
 from ..data import load as load_data
 from ..domains import join_url, registrable, url_host
@@ -117,39 +118,81 @@ def extract_csp_domains(csp: str) -> list[str]:
 async def collect_web(domain: str, http: Http, apex_resolves: bool = True, budget: float = 30.0) -> WebInfo:
     import asyncio
 
+    part = _Partial()
     try:
-        return await asyncio.wait_for(_collect_web(domain, http, apex_resolves), budget)
+        return await asyncio.wait_for(_collect_web(domain, http, apex_resolves, part), budget)
     except asyncio.TimeoutError:
-        return WebInfo(error=f"no web response within {budget:.0f}s")
+        return _out_of_time(part, http) or WebInfo(error=f"no web response within {budget:.0f}s")
 
 
-async def _collect_web(domain: str, http: Http, apex_resolves: bool) -> WebInfo:
-    info = WebInfo()
+@dataclass
+class _Partial:
+    """What a site had answered when its time ran out."""
+
+    info: WebInfo | None = None  # the bare domain's own answer, while www is tried
+    start: str = ""
+    hops: list = field(default_factory=list)  # redirects answered since `start`
+
+
+def _out_of_time(part: _Partial, http: Http) -> WebInfo | None:
+    """Dozens of brand domains can redirect to one site, which then answers
+    too slowly for all of them. The redirect itself was answered and stays
+    evidence; without one, a page from the last days stands in."""
+    partial = None
+    if part.hops:
+        target = join_url(part.hops[-1].url, part.hops[-1].location)
+        partial = WebInfo(fetched=True, start_url=part.start, final_url=target,
+                          chain=[h.url for h in part.hops] + [target])
+        if registrable(url_host(target)) != registrable(url_host(part.start)):
+            return partial
+    if part.info is not None:
+        return part.info
+    recent = http.recent_page(part.start) if part.start else None
+    return _page_info(part.start, *recent) if recent else partial
+
+
+async def _collect_web(domain: str, http: Http, apex_resolves: bool, part: _Partial) -> WebInfo:
     host = domain if apex_resolves else f"www.{domain}"
-    for start in (f"http://{host}/", f"https://{host}/"):
-        hops, resp = await http.fetch_page(start)
+    info, hops = await _fetch_site(host, http, part)
+    if apex_resolves and len(hops) <= 1 and (not info.fetched or info.status >= 400):
+        # The bare domain answers with an error page (or not at all) while
+        # the site runs on www: use the www page when it works.
+        part.info = info if info.fetched else None
+        site, _ = await _fetch_site(f"www.{domain}", http, part, schemes=("https", "http"))
+        if site.fetched and site.status < 400:
+            return site
+    return info
+
+
+async def _fetch_site(host: str, http: Http, part: _Partial, schemes=("http", "https")):
+    info = WebInfo()
+    hops: list = []
+    for start in (f"{s}://{host}/" for s in schemes):
+        part.start, part.hops = start, []
+        hops, resp = await http.fetch_page(start, seen=part.hops)
         if resp.status == 0 and len(hops) <= 1:
             info.error = resp.error
             continue
-        info.fetched = True
-        info.start_url = start
-        info.chain = [h.url for h in hops]
-        info.final_url = hops[-1].url if hops else start
-        info.status = resp.status
-        text = resp.text or ""
-        m = TITLE.search(text)
-        if m:
-            info.title = " ".join(htmllib.unescape(m.group(1)).split())[:200]
-        info.analytics_ids = extract_analytics(text)
-        info.canonical_url = extract_canonical(text, info.final_url)
-        info.linked_domains = extract_links(text, info.final_url)
-        info.csp_domains = extract_csp_domains(resp.headers.get("content-security-policy", ""))
-        info.copyright_orgs = extract_copyright(text)
-        marker = load_data().has_parking_marker(text[:200_000])
-        if marker:
-            info.parking_marker = marker
-        info.error = ""
-        break
+        return _page_info(start, hops, resp), hops
+    return info, hops
+
+
+def _page_info(start: str, hops: list, resp) -> WebInfo:
+    info = WebInfo(fetched=True, start_url=start, status=resp.status)
+    info.chain = [h.url for h in hops]
+    info.final_url = hops[-1].url if hops else start
+    text = resp.text or ""
+    m = TITLE.search(text)
+    if m:
+        info.title = " ".join(htmllib.unescape(m.group(1)).split())[:200]
+    info.analytics_ids = extract_analytics(text)
+    info.canonical_url = extract_canonical(text, info.final_url)
+    info.linked_domains = extract_links(text, info.final_url)
+    info.csp_domains = extract_csp_domains(resp.headers.get("content-security-policy", ""))
+    info.copyright_orgs = extract_copyright(text)
+    marker = load_data().has_parking_marker(text[:200_000])
+    if marker:
+        info.parking_marker = marker
     return info
 
 

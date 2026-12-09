@@ -31,6 +31,7 @@ WEIGHTS = {
     "namespace_mx": 50,
     "namespace_www": 50,
     "ns_set": 50,
+    "ns_pair": 50,
     "ns_set_partial": 25,
     "mail_tenant": 50,
     "mx_host": 45,
@@ -90,7 +91,7 @@ WEIGHTS = {
     "foreign_redirect": -10,
 }
 # Strong evidence that comes from shared *infrastructure* (vs. paperwork).
-INFRA_KINDS = {"redirect", "namespace", "namespace_mx", "namespace_www", "ns_set", "mail_tenant", "mx_host", "netblock", "token", "cert_link",
+INFRA_KINDS = {"redirect", "namespace", "namespace_mx", "namespace_www", "ns_set", "ns_pair", "mail_tenant", "mx_host", "netblock", "token", "cert_link",
                "ct_cocert", "dmarc_auth", "sso_tenant"}
 # Evidence that the organization controls the domain today: something its
 # operator has to set up and an outsider cannot (DNS zone, mail tenant, IP
@@ -100,6 +101,8 @@ INFRA_KINDS = {"redirect", "namespace", "namespace_mx", "namespace_www", "ns_set
 # similarity alone (same registrar and region, brand in the name, certificates
 # that have expired, SEC subsidiary names) stops at "needs review".
 CONTROL_KINDS = INFRA_KINDS | {"cert_org", "ct_org_current", "rdap_org", "whois_org", "whois_email"}
+# Evidence a namesake shows too.
+NAME_ONLY_KINDS = {"rdap_org", "whois_org", "copyright_org", "brand_label", "brand_org", "corroboration"}
 # For a seed that is itself a cloud, CDN, DNS or hosting provider: its customer
 # networks and its DNS service's default SOA contact. They count (its own
 # domains use the same services) but are never control evidence, and alone
@@ -150,7 +153,7 @@ ROLE_MAILBOX = re.compile(
 # website, registration), so they add up in full, and agreement of several
 # earns a bonus (CORROBORATION_*). A kind missing here is a channel of its own.
 CHANNELS = {
-    "delegation": ("namespace", "namespace_provider", "ns_set", "ns_set_partial"),
+    "delegation": ("namespace", "namespace_provider", "ns_set", "ns_pair", "ns_set_partial"),
     "zone": ("soa_rname", "soa_provider", "mx_placeholder"),
     "mail": ("mail_tenant", "mx_host", "namespace_mx", "mx_provider", "spf_seed", "spf_provider", "spf_shared",
              "dmarc_auth", "dmarc_vendor", "dmarc_to_seed"),
@@ -200,7 +203,7 @@ def apply_channels(ev: list[Evidence]) -> None:
 
 def infra_channels(ev: list[Evidence]) -> set[str]:
     """Channels with strong infrastructure evidence: independent infrastructure matches."""
-    return {channel_of(e.kind) for e in ev if e.strength is Strength.STRONG and e.kind in INFRA_KINDS}
+    return {channel_of(e.kind) for e in ev if e.strength is Strength.STRONG and e.kind in INFRA_KINDS - {"ns_pair"}}
 
 
 def jaccard(a: set[str], b: set[str]) -> float:
@@ -269,6 +272,21 @@ def foreign_government_suffix(domain: str, seed: str) -> str:
         return ""
     return sfx if suffix(seed) != sfx else ""
 
+
+US_GOVERNMENT = {"gov", "mil"}
+
+
+def cloudflare_pair(ns: set[str]) -> bool:
+    """Two Cloudflare account nameservers (kip.ns.cloudflare.com), not its
+    secondary-DNS or custom ones."""
+    return len(ns) == 2 and all(re.fullmatch(r"[a-z]+\.ns\.cloudflare\.com", h) for h in ns)
+
+
+def government_suffix(domain: str) -> str:
+    """The domain's government-only public suffix (gov, mil, gov.au), or ""."""
+    from .domains import suffix
+    sfx = suffix(domain) or ""
+    return sfx if sfx.split(".")[-1] in US_GOVERNMENT or GOV_SUFFIX.match(sfx) else ""
 
 
 def registered_years(fp: Fingerprint) -> float:
@@ -484,7 +502,15 @@ class Scorer:
             pooled = {h for h in inter if registrable(h) in self.shared_ns_domains}
             own = {h for h in inter if not data.is_shared_dns(h) and not data.is_selectable_dns(h)} - pooled
             sel = {h for h in inter if data.is_selectable_dns(h)} | pooled
-            if self.seed.ns_shared_override:
+            if seed_ns == cand_ns and cloudflare_pair(seed_ns):
+                # Cloudflare normally gives all zones of an account one pair,
+                # out of many thousands (one host alone means nothing). Other
+                # accounts can have the same pair, so it counts only next to
+                # another tie (see classify()). Only the seed's pair: owned
+                # domains' pairs include those of businesses it has sold.
+                add("ns_pair", S, f"same Cloudflare nameserver pair as the seed ({', '.join(sorted(seed_ns))}), "
+                    "normally one account's")
+            elif self.seed.ns_shared_override:
                 if inter:
                     add("ns_shared", I, "NS set is used by very many domains (a shared managed-DNS set); ignored", 0)
             elif own and j >= 0.5:
@@ -929,7 +955,9 @@ class Scorer:
                 seed_values = {c[attr] for c in seeds if c.get(attr)} - shared
                 if attr == "email":  # an email at the seed's domain is handled below
                     seed_values = {v for v in seed_values
-                                   if not self._ours(registrable(v.split("@", 1)[1]), verified)}
+                                   if not self._ours(registrable(v.split("@", 1)[1]), verified)
+                                   # a registrar's privacy mailbox, the same for all its customers
+                                   and not self.data.is_privacy_proxy(v)}
                 hit = next((c for c in mine if c.get(attr) in seed_values), None)
                 if hit:
                     same[attr] = hit
@@ -1063,11 +1091,26 @@ class Scorer:
                                "only the organization's hosting/DNS service links it (a customer of the service)"))
             return min(score, self.review - 1), Classification.REJECTED, status
 
+        if any(e.kind == "ns_pair" for e in ev) and not any(e.points > 0 and e.kind != "ns_pair" for e in ev):
+            ev.append(Evidence("ns_pair_only", Strength.INFO, 0,
+                               "only the Cloudflare nameserver pair links it (other accounts can have the same pair)"))
+            return min(score, self.review - 1), Classification.REJECTED, status
+
         if flags["parked"]:
             # Parked yet registered like the seed (e.g. a defensive registration
             # pointed at a marketplace) → a human should look; otherwise reject.
             if flags["registration_match"] or infra:
                 return max(min(score, self.high - 1), self.review), Classification.REVIEW, status
+            return min(score, self.review - 1), Classification.REJECTED, status
+
+        gov_sfx = government_suffix(fp.domain)
+        if gov_sfx and not government_suffix(self.seed.fp.domain) and not any(
+                e.points > 0 and e.strength is not Strength.WEAK and channel_of(e.kind) != "certificate" for e in ev):
+            # Only government bodies can register there, and only
+            # certificates link it: a contractor ran a host under it.
+            ev.append(Evidence("government_domain", Strength.INFO, 0,
+                               f"under .{gov_sfx}, which only government bodies can register; only certificates link "
+                               "it (a contractor's service there)"))
             return min(score, self.review - 1), Classification.REJECTED, status
 
         foreign = any(e.kind == "foreign_redirect" for e in ev) and flags["redirect_target"]
@@ -1142,6 +1185,21 @@ class Scorer:
             if score >= self.review:
                 return min(score, self.high - 1), Classification.REVIEW, status
             return score, Classification.REJECTED, status
+        ct = self.ct.get(fp.domain)
+        valid_ct = (ct is not None and not _ct_expired(ct.latest_not_after) and not self._provider_seed()
+                    and any(e.kind == "ct_org_current" and e.points > 0 for e in ev)
+                    and not any(e.strength is Strength.NEGATIVE for e in ev))
+        if self.review <= score < self.high and not flags["different_org"] and any(
+                e.kind == "subsidiary" and e.points > 0 for e in ev) and valid_ct:
+            # The exact name of a subsidiary the organization lists in its own
+            # SEC filing, with a still valid certificate a CA issued to the
+            # organization. Not an expired one: a sold subsidiary keeps its
+            # name and leaves the seller's old certificates in the logs.
+            bonus = self.high - score
+            ev.append(Evidence("subsidiary_cert", Strength.WEAK, bonus,
+                               "a subsidiary the organization lists in its SEC filing, with a valid certificate "
+                               "issued to the organization"))
+            score += bonus
         if self.review <= score < self.high and not flags["different_org"] and any(
                 e.kind == "subsidiary" and e.points > 0 for e in ev) and any(
                 e.kind in INFRA_KINDS and e.kind != "redirect" and e.strength is Strength.STRONG and e.points > 0
@@ -1157,14 +1215,18 @@ class Scorer:
                                "a subsidiary the organization lists in its SEC filing, on the organization's "
                                "own infrastructure"))
             score += bonus
-        if self.review <= score < self.high and not flags["different_org"] and any(
-                e.kind == "cert_org" and e.points > 0 for e in ev) and any(
+        if self.review <= score < self.high and not flags["different_org"] and (valid_ct or any(
+                e.kind == "cert_org" and e.points > 0 for e in ev)) and any(
                 e.kind in ("registrar_brand", "registrar_region") and e.points > 0 for e in ev):
             # The site serves a certificate a CA issued to the organization
             # (it validated the organization and its control of the domain),
             # and the domain is held at the seed's own corporate registrar
             # account type (a brand-protection registrar, which serves
             # corporations only). Two independent organization-only acts.
+            # The same for a still valid certificate seen only in CT logs (the
+            # domain has no website, or a CDN serves another one) when nothing
+            # speaks against it; not for an expired one: a manager of other
+            # owners' sites leaves those behind.
             bonus = self.high - score
             ev.append(Evidence("cert_registrar", Strength.WEAK, bonus,
                                "a certificate issued to the organization, at the seed's brand-protection registrar"))
@@ -1180,6 +1242,46 @@ class Scorer:
             ev.append(Evidence("registrant_registrar", Strength.WEAK, bonus,
                                "registered to the organization, at the seed's brand-protection registrar"))
             score += bonus
+        clean = (not flags["different_org"] and not self._provider_seed()
+                 and not any(e.strength is Strength.NEGATIVE or e.kind.startswith("ct_org_acquired") for e in ev))
+        corporate = any(e.kind in ("registrar_brand", "registrar_region") and e.points > 0 for e in ev)
+        if self.review <= score < self.high and clean and corporate and any(
+                (e.kind == "ns_set" or e.kind == "namespace" and not flags.get("ns_inhouse")) and e.points > 0
+                for e in ev):
+            # The seed's whole managed-DNS set (one DNS account), or
+            # nameservers of its own (not ones serving other organizations'
+            # zones), at the seed's brand-protection registrar: two corporate
+            # accounts agree.
+            # Not with a certificate in another organization's name: a former
+            # parent or sister company can still share both.
+            bonus = self.high - score
+            ev.append(Evidence("ns_registrar", Strength.WEAK, bonus,
+                               "the organization's nameservers, at the seed's brand-protection registrar"))
+            score += bonus
+        if score < self.review and clean and corporate and any(
+                e.kind == "ct_org_historic" and e.points > 0 for e in ev):
+            # A CA once issued it a certificate in the organization's name, and
+            # it is still at the seed's brand-protection registrar: worth a
+            # human look, never more (a sold business can look the same).
+            ev.append(Evidence("past_cert_registrar", Strength.WEAK, self.review - score,
+                               "past certificates in the organization's name, still at the seed's "
+                               "brand-protection registrar"))
+            return self.review, Classification.REVIEW, status
+        run_by = next((e.kind for e in ev if e.kind in ("soa_rname", "dmarc_vendor") and e.points > 0), None)
+        if score < self.high and fp.brand_label in self.seed.brand_labels and len(fp.brand_label) >= 3 and \
+                run_by and not any(e.strength is Strength.NEGATIVE for e in ev):
+            # Exactly the organization's brand under another TLD, in a zone
+            # whose administrator is at the organization's own domain: it
+            # runs the zone (a squatter's zone names the squatter or a DNS
+            # service), and nothing points to anyone else. Not for a DNS
+            # provider's default contact (soa_provider). Likewise when its
+            # mail reports go to the organization's own account at a DMARC
+            # service: a squatter would be reporting itself to the brand.
+            ev.append(Evidence("brand_zone", Strength.STRONG, self.high - score,
+                               "exactly the organization's brand, " + (
+                                   "in a zone the organization administers" if run_by == "soa_rname" else
+                                   "reporting to the organization's own account at its DMARC service")))
+            return self.high, Classification.OWNED, status
         if score >= self.high and strong and control:
             gov = foreign_government_suffix(fp.domain, self.seed.fp.domain)
             if gov:
@@ -1187,6 +1289,13 @@ class Scorer:
                 # only its own government bodies register there.
                 ev.append(Evidence("foreign_government", Strength.INFO, 0,
                                    f"under {gov}, which only that country's government can register"))
+                return min(score, self.high - 1), Classification.REVIEW, status
+            if {e.kind for e in ev if e.points > 0} <= NAME_ONLY_KINDS:
+                # The registrant and the footer carry the name, and nothing
+                # else links the domain: a namesake (a gym of the same name in
+                # another country) looks exactly the same.
+                ev.append(Evidence("name_only", Strength.INFO, 0,
+                                   "only names link it (registrant, copyright notice): possibly a namesake"))
                 return min(score, self.high - 1), Classification.REVIEW, status
             client = self._operated_for_client(fp, ev, control_kinds)
             if client:
@@ -1221,14 +1330,14 @@ class Scorer:
         control, nothing ties the domain's DNS, network, inbound mail,
         verification tokens or registration to the seed, the registration is
         published, and it is at a different registrar than the seed's. A
-        domain carrying the seed's brand is exempt: clients don't name their
-        domains after their vendor."""
+        domain carrying the seed's brand or the name of its subsidiary is
+        exempt: clients don't name their domains after their vendor."""
         if not control_kinds or not control_kinds <= {"cert_org", "ct_org_current"}:
             return ""
         if any(e.points > 0 and channel_of(e.kind) in ("delegation", "zone", "hosting", "token", "registration")
                for e in ev):
             return ""
-        if any(e.kind == "brand_label" for e in ev):
+        if any(e.kind in ("brand_label", "subsidiary_cert") for e in ev):
             return ""
         sr, cr = self.seed.fp.rdap, fp.rdap
         if not (cr.available and cr.registrar and sr.registrar):

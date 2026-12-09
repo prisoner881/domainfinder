@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from .base import Source, SourceContext
-from .cctld import CcTldSource, GTldSource
+from .cctld import CcTldSource, GTldSource, OrgNameSource
 from .crtsh import CrtshDomainSource, CrtshOrgSource
 from .edgar import EdgarSource
 from .links import SeedLinkSource
@@ -18,6 +18,7 @@ ALL_SOURCES: list[type[Source]] = [
     CrtshDomainSource,
     CcTldSource,
     GTldSource,
+    OrgNameSource,
     SeedLinkSource,
     ProviderInfraSource,
     EdgarSource,

@@ -206,3 +206,10 @@ def test_registrar_phone_and_technical_contacts_never_match_the_seed():
     seed.rdap.contacts.append({"role": "technical", "phone": "15555550123"})
     r = scorer(seed).score(fp("unrelated.com", rdap=with_contacts(rdap(), *c)), cand("unrelated.com"), set())
     assert "whois_phone" not in kinds(r)
+
+
+def test_a_registrars_privacy_mailbox_is_not_a_shared_contact():
+    for mail in ("info@domain-contact.org", "anonymous-registrant@brandsight.com"):
+        c = {"role": "registrant", "email": mail}
+        r = scorer(seed_with(c)).score(fp("x-brand.com", rdap=with_contacts(rdap(), c)), cand("x-brand.com"), set())
+        assert "whois_email_same" not in kinds(r)

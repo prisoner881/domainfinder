@@ -79,6 +79,9 @@ def json_answer(r: "Response", key: str | None = None) -> bool:
     return isinstance(data, dict) and key in data
 
 
+PAGE_MAX_STALE = 7 * 86400  # a web page stands in for a failed connection this long
+
+
 @dataclass
 class Hop:
     url: str
@@ -363,8 +366,12 @@ class Http:
         max_bytes: int = 600_000,
         ttl: int | None = None,
         timeout: float | None = None,
+        seen: list[Hop] | None = None,
     ) -> tuple[list[Hop], Response]:
-        """Fetch a web page hop by hop, recording the redirect chain."""
+        """Fetch a web page hop by hop, recording the redirect chain.
+
+        `seen` receives each hop as it is answered, so a caller that stops
+        waiting still has the redirects that did come back."""
         key = f"PAGE {url}"
         cached = self.cache.get(key, ttl)
         if cached is not None:
@@ -379,10 +386,28 @@ class Http:
             hops.append(Hop(url=current, status=resp.status, location=loc))
             nxt = join_url(current, loc) if resp.status in (301, 302, 303, 307, 308) and loc else ""
             if nxt:  # a malformed Location ends the chain here
+                if seen is not None:
+                    seen.append(hops[-1])
                 current = nxt
                 continue
             break
         resp.text = resp.text[:max_bytes]
         if resp.status:
             self.cache.set(key, {"hops": [h.__dict__ for h in hops], "resp": resp.to_cache()})
+        elif len(hops) == 1:
+            # No connection at all: an outage, or the server turned us away
+            # (a registrar's redirect servers carry hundreds of candidates).
+            # What the address answered within the last days still holds.
+            recent = self.recent_page(url)
+            if recent is not None:
+                return recent
         return hops, resp
+
+    def recent_page(self, url: str) -> tuple[list[Hop], Response] | None:
+        """The cached page for `url` if it is at most PAGE_MAX_STALE old."""
+        hit = self.cache.get_stale(f"PAGE {url}")
+        if hit is None or hit[1] > PAGE_MAX_STALE:
+            return None
+        self.stale_hosts["web pages"] += 1
+        log.info("using a page %.1f days old for %s (no answer now)", hit[1] / 86400, url)
+        return [Hop(**h) for h in hit[0]["hops"]], Response.from_cache(hit[0]["resp"])
