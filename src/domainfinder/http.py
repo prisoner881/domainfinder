@@ -243,6 +243,7 @@ class Http:
         valid: Callable[[Response], bool] | None = None,
         store: bool = True,
         stale_ok: bool = True,
+        cache_params: dict[str, Any] | None = None,
     ) -> Response:
         """GET a URL (no redirect following), cached by URL+params.
 
@@ -250,8 +251,11 @@ class Http:
         errors (quota exceeded, no credits) with HTTP 200 must not have them
         replayed from the cache. `store=False` neither reads nor writes the
         cache. When the fresh lookup fails and `stale_ok`, an expired cached
-        answer is returned instead (Response.stale_age > 0)."""
-        key = "GET " + str(httpx.URL(url, params=params))
+        answer is returned instead (Response.stale_age > 0). `cache_params`,
+        when given, replaces `params` in the cache key: pass the parameters
+        *without* secrets or signatures, so keys never reach the cache and a
+        signed request (a fresh timestamp each time) still hits it."""
+        key = "GET " + str(httpx.URL(url, params=params if cache_params is None else cache_params))
         if store and self.cache_only and url.startswith(self.cache_only):
             cached = self.cache.get(key, 0)
             if cached is not None:
@@ -310,9 +314,11 @@ class Http:
         timeout: float | None = None,
         retries: int | None = None,
         valid: Callable[[Response], bool] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> Response:
         """POST a JSON body; successful answers are cached by URL + `cache_payload`
-        (pass the payload *without* secrets, so keys never reach the cache)."""
+        (pass the payload *without* secrets, so keys never reach the cache).
+        `headers` (an API key header, for example) never reach the cache."""
         import json as _json
 
         key = None
@@ -321,7 +327,7 @@ class Http:
             cached = self.cache.get(key, ttl)
             if cached is not None:
                 return Response.from_cache(cached)
-        resp = await self._request(url, json_body=payload, timeout=timeout, retries=retries)
+        resp = await self._request(url, json_body=payload, headers=headers, timeout=timeout, retries=retries)
         if not key:
             return resp
         if resp.ok and (valid is None or valid(resp)):
