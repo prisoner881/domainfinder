@@ -276,6 +276,20 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
             org_names.append(held)
             copyright_note = (f"organization: {held!r} from the homepage copyright notice "
                               "(no certificate or registration names one)")
+    if not org_names and settings.sec_user_agent:
+        # Nothing on the seed names its organization (a bot check in front of
+        # the homepage, a private registration): a US registrant whose SEC
+        # name or ticker is the seed's very label names it.
+        from .sources.edgar import TICKERS, registrant_for_domain
+        try:
+            r = await collectors.http.get(TICKERS, headers={"User-Agent": settings.sec_user_agent}, ttl=7 * 86400)
+            held = registrant_for_domain(r.json(), seed) if r.ok else ""
+        except Exception:  # noqa: BLE001 - a name lookup never stops a run
+            held = ""
+        if held:
+            org_names.append(held)
+            copyright_note = (f"organization: {held!r} from SEC EDGAR, whose registrant name or ticker is the "
+                              "seed's label (no certificate, registration or homepage names one)")
     seed_fp.org_names = org_names
     fam, gleif_note = None, ""
     if settings.gleif and org_names:

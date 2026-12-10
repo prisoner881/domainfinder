@@ -132,6 +132,14 @@ def hackertarget_error(body: str) -> bool:
     b = body.strip().lower()
     return b.startswith(("error", "api count")) or "quota" in b
 
+
+def hackertarget_quota(body: str) -> bool:
+    """The daily quota is spent: no further query can be answered today. Any
+    other failure (an input HackerTarget refuses, such as one nameserver host's
+    name, or no cached answer in a cache-only run) concerns that query alone."""
+    b = body.strip().lower()
+    return b.startswith("api count") or "quota" in b
+
 class HackerTargetSource(Source):
     name = "hackertarget"
     description = "HackerTarget free reverse-NS (findshareddns); small daily quota"
@@ -155,6 +163,11 @@ class HackerTargetSource(Source):
             body = r.text.strip()
             if not r.ok or hackertarget_error(body):
                 ctx.notes.append(f"hackertarget: {h}: {body[:80] or r.status}")
+                if how == "union" and not hackertarget_quota(body):
+                    # One host's list is missing; the others still count. (An
+                    # intersection of fewer lists would let a pool's other
+                    # tenants through, so that case still stops.)
+                    continue
                 break
             lines = [x.strip() for x in body.splitlines() if x.strip()]
             found = {d for d in (registrable(x) for x in lines) if d}
@@ -297,7 +310,9 @@ async def reverse_ip(http, ips: list[str], notes: list[str], label: str = "hacke
             continue
         if not r.ok or hackertarget_error(body):
             notes.append(f"{label}: {ip}: {body[:80] or r.status}")
-            break
+            if hackertarget_quota(body):
+                break
+            continue
         found = {d for d in (registrable(x.strip()) for x in body.splitlines()) if d}
         if len(found) >= SHARED_IP_COUNT and ip in own:
             notes.append(f"{label}: {ip} hosts {len(found)}+ domains, in the organization's own network: used")
@@ -325,7 +340,9 @@ async def reverse_ns(http, hosts: list[str], notes: list[str], label: str = "hac
         body = r.text.strip()
         if not r.ok or hackertarget_error(body):
             notes.append(f"{label}: {h}: {body[:80] or r.status}")
-            break
+            if hackertarget_quota(body):
+                break
+            continue
         found = {d for d in (registrable(x.strip()) for x in body.splitlines()) if d}
         if len(found) >= OWN_NS_MAX:
             notes.append(f"{label}: {h} serves {len(found)}+ domains: a DNS service, not used")
