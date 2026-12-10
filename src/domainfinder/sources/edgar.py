@@ -123,6 +123,40 @@ def sec_title(title: str) -> str:
     return SEC_TAG.sub("", title or "").strip()
 
 
+LEGAL_TAIL = {"inc", "incorporated", "co", "corp", "corporation", "company", "llc", "lp", "ltd", "limited",
+              "plc", "sa", "nv", "ag", "the"}
+
+
+def _run_together(title: str) -> str:
+    """'COMFORT SYSTEMS USA INC' → 'comfortsystemsusa' (legal forms dropped)."""
+    words = re.findall(r"[a-z0-9]+", sec_title(title).lower())
+    while words and words[-1] in LEGAL_TAIL:
+        words.pop()
+    while words and words[0] == "the":
+        words.pop(0)
+    return "".join(words)
+
+
+def registrant_for_domain(tickers: dict, domain: str) -> str:
+    """The SEC registrant whose name or ticker IS the seed's label, for a seed
+    whose own pages name no organization: comfortsystemsusa.com → 'COMFORT
+    SYSTEMS USA INC' (name run together), prim.com → 'PRIMORIS SERVICES CORP'
+    (ticker PRIM, and the name starts with it). Exactly one registrant must
+    match; anything looser (a ticker alone, a partial name) is a guess."""
+    label = re.sub(r"[^a-z0-9]", "", domain.split(".")[0].lower())
+    if len(label) < 2:
+        return ""
+    hits: dict[int, str] = {}
+    for row in tickers.values():
+        title, ticker = row.get("title", ""), str(row.get("ticker", "")).lower()
+        run = _run_together(title)
+        if not run:
+            continue
+        if run == label or (ticker == label and len(label) >= 3 and run.startswith(label)):
+            hits[int(row.get("cik_str", 0))] = sec_title(title)
+    return next(iter(hits.values())) if len(hits) == 1 else ""
+
+
 def guesses(name: str) -> list[str]:
     toks = normalize(name).split()
     if not toks or len(toks) > 3:

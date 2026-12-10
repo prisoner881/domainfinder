@@ -1,6 +1,6 @@
 # domainfinder: project handoff
 
-As of 2026-12-09 (release 1.9.21). This document is for whoever picks up
+As of 2026-12-10 (release 1.9.22). This document is for whoever picks up
 development next: a new Claude Code session, a cloud session or a person. Read
 it once in full, then use it as a reference alongside [README.md](README.md)
 (behavior) and [CHANGELOG.md](CHANGELOG.md) (every change).
@@ -18,7 +18,7 @@ repository on the maintainer's machine.
 |---|---|
 | What | **domainfinder**: a Python CLI. Give it one root domain, and it lists the other domains the same organization owns or operates, each with a score and its evidence. |
 | Repository | `prisoner881/domainfinder`, public, MIT license. Changes go straight to `main`. |
-| Released version | 1.9.21 |
+| Released version | 1.9.22 |
 | Language / deps | Python ≥ 3.11: httpx, dnspython, tldextract, cryptography, rich, python-dotenv, idna, psycopg (crt.sh's public database). Dev: pytest, respx. |
 | Size | About 8,400 lines in `src/`; about 450 offline tests |
 | Current activity | The first validation run (~100 companies, all 20 NAICS sectors) is complete (section 7). An expansion run is in progress: five new companies per sector, each audited against researched ground truth; every proposed rule is re-run over all prior companies before release (section 8). |
@@ -71,7 +71,7 @@ repository on the maintainer's machine.
   and `tests/test_cli.py` asserts it.
 - **Every code change** updates `docs/CHANGELOG.md` and the README where
   behavior changes, and adds tests in `tests/test_v<version>.py`
-  (`test_v1920.py` for 1.9.20, `test_v1921.py` for 1.9.21).
+  (`test_v1921.py` for 1.9.21, `test_v1922.py` for 1.9.22).
 - **No real company names in the repository** (docs, code, tests, commit
   messages). Use the fictional "Zyntara Data Processing, Inc." / `zdp.com`
   and generic descriptions ("a payments processor"). Infrastructure providers
@@ -447,7 +447,7 @@ EOF
 
 ## 8. Open work
 
-1.9.21 is released. The NAICS expansion (below) is in progress.
+1.9.22 is released. The NAICS expansion (below) is in progress.
 
 ### NAICS expansion (started 2026-12-04)
 - **Method:** the maintainer asked for five more companies per NAICS sector,
@@ -467,14 +467,27 @@ EOF
   the next day. Re-runs use cached HackerTarget answers only (1.9.20), so new
   companies get the quota. The runners resume by themselves after a crash or
   reboot (each result is renamed into place only when complete).
-- **Where it stands at 1.9.21:** the original corpus (sectors 11–23 and part
-  of 31–33, 123 companies) plus the expansion's new companies so far (143 in
-  the re-run corpus, plus 6 utilities run on 1.9.20). The 1.9.18 to 1.9.21
-  re-runs lost no owned domain to code: every owned→other change was
-  real-world drift or a source outage (crt.sh's database unreachable or its
-  row limit, HackerTarget quota, bot checks), each checked. Owned on the 123:
-  19,326 (1.9.17) → 19,407 → 19,513 → 19,635 → 21,659.
+- **Where it stands at 1.9.22:** the original corpus (sectors 11–23 and part
+  of 31–33, 123 companies) plus the expansion's new companies through
+  construction (163 in the re-run corpus). The 1.9.18 to 1.9.22 re-runs lost
+  no owned domain to code: every owned→other change was real-world drift or a
+  source outage (crt.sh's database unreachable or its row limit, HackerTarget
+  quota, bot checks), each checked. Owned on the 123: 19,326 (1.9.17) →
+  19,407 → 19,513 → 19,635 → 21,659 → 21,698.
+- **1.9.22:** H1 (one nameserver's HackerTarget error no longer ends reverse
+  NS), N1 (the organization's name from SEC EDGAR when the seed names none:
+  one company went from about 0 to 54 owned, another from 1 to 8);
+  SecurityTrails and DomainTools sources (inert without keys).
+- **Next batch, first:** R17 (a bot-check page: use the seed's page from the
+  last 7 days; 7 seeds hit, each losing its copyright name and homepage
+  links), P3 (the managed-DNS pool test varies run to run), S4 (SPF that
+  includes the seed's own SPF record plus an SEC subsidiary name).
 - **Candidates for the next batch** (not built):
+  - **P2:** the brand's plural or singular as a .com (kbhomes.com).
+  - **D2:** brand names from the 10-K text, checked as .com spellings
+    (NVR's Ryan Homes, NVHomes, Heartland Homes).
+  - **C3:** end a copyright holder after its legal form ("MYR Group Inc. is an
+    equal opportunity employer").
   - **Q1:** an owned domain redirects to a domain in review that already has
     strong control evidence and nothing against it: owned. Watch businesses
     that were sold.
@@ -488,7 +501,6 @@ EOF
     without registration evidence. The nameservers' domain must first be shown
     to be another organization's: many seeds run theirs under an unrelated name.
   - **L1:** follow the seed's own brand pages for links, not only the homepage.
-  - **N1:** organization names from EDGAR or GLEIF when the seed shows none.
   - **R13:** when the resolver returns the registry's NS set, the zone's own
     set (a brand-protection registrar's DNS) is not seen; read both where
     they can differ. It also drops reverse-NS finds at random (the registry

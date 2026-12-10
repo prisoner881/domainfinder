@@ -5,7 +5,16 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
-## Unreleased
+## 1.9.22 — 2026-12-10
+
+Found by the NAICS expansion (utilities and construction, audited against
+researched footprints). Re-run over every prior company (163) before release:
+owned 23,171 → 23,210 on the 149 companies of the 1.9.21 re-run, 19,635 →
+21,698 on the original 123. Every owned domain lost was traced to the domain
+itself (moved DNS, a certificate no longer listing it, a new DMARC record),
+crt.sh returning a different slice of a large result, a bot check in front of
+a homepage, or live DNS answering differently in the managed-DNS pool check;
+none to these changes.
 
 ### Added
 - **SecurityTrails and DomainTools sources** (previously stubs). Completely
@@ -23,6 +32,21 @@ features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
     source rather than repeating it.
 - `Http.get(cache_params=...)` and `Http.post_json(headers=...)`, so signed or
   header-authenticated requests cache without their secrets.
+- **The organization's name from SEC EDGAR when the seed names none** (N1).
+  When no certificate, registration or homepage names the organization (a bot
+  check in front of the homepage, a private registration), the SEC registrant
+  whose name run together is the seed's label (`comfortsystemsusa.com` →
+  COMFORT SYSTEMS USA INC), or whose ticker is the label and whose name starts
+  with it (`prim.com` → PRIMORIS SERVICES CORP), names it. Exactly one
+  registrant must match. Needs `DOMAINFINDER_SEC_USER_AGENT`.
+
+### Fixed
+- **One nameserver's HackerTarget error no longer ends reverse NS** (H1).
+  An input HackerTarget refuses for one host (or, in a cache-only run, a host
+  with no cached answer) stopped the lookup for the seed's other nameservers
+  too; only a quota answer stops it now. The same for reverse IP and the
+  reverse NS of owned domains. Intersections of managed-DNS pools still stop,
+  since fewer lists would let the pool's other tenants through.
 
 ## 1.9.21 — 2026-12-09
 
