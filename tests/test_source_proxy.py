@@ -1,0 +1,140 @@
+"""The optional source cache: source lookups go through it, websites never do."""
+import asyncio
+
+import httpx
+import pytest
+
+from domainfinder import source_proxy
+from domainfinder.cache import Cache
+from domainfinder.collectors import whois
+from domainfinder.config import Settings
+from domainfinder.dns import Resolver
+from domainfinder.http import Http
+
+
+def wired(through_cache):
+    """An Http whose three clients record who was asked for what."""
+    http = Http(cache=Cache.memory(), source_proxy="http://127.0.0.1:3128")
+    seen = []
+
+    def client(name, answer):
+        def handle(request):
+            seen.append((name, request.url.host))
+            return answer(request)
+        return httpx.AsyncClient(transport=httpx.MockTransport(handle))
+
+    ok = lambda request: httpx.Response(200, json={"from": "direct"})
+    http._source, http._client, http._web = client("cache", through_cache), client("api", ok), client("web", ok)
+    return http, seen
+
+
+async def test_sources_go_through_the_cache_and_websites_never():
+    http, seen = wired(lambda r: httpx.Response(200, json={}, headers={"X-Source-Cache": "HIT; source=rdap_domain"}))
+    assert (await http.get("https://rdap.example/domain/zdp.com")).ok
+    await http.fetch_page("https://zdp.com/")
+    await http.fetch_page("https://rdap.example/")  # a website, whatever its name
+    assert seen == [("cache", "rdap.example"), ("web", "zdp.com"), ("web", "rdap.example")]
+    assert http.source_cache == {"HIT": 1}
+
+
+async def test_a_host_the_cache_refuses_is_asked_directly_from_then_on():
+    def refuse(request):
+        raise httpx.ProxyError("403 Forbidden")
+
+    http, seen = wired(refuse)
+    for n in range(2):
+        r = await http.get(f"https://api.keyed.example/?n={n}", retries=0)
+        assert r.json() == {"from": "direct"}
+    assert seen == [("cache", "api.keyed.example"), ("api", "api.keyed.example"), ("api", "api.keyed.example")]
+    assert http.direct_hosts == {"api.keyed.example"} and http.stats["api.keyed.example"] == 2
+
+
+async def test_a_cache_that_is_down_is_a_failure_not_a_way_around_it():
+    def down(request):
+        raise httpx.ConnectError("connection refused")
+
+    http, seen = wired(down)
+    r = await http.get("https://rdap.example/domain/zdp.com", retries=0)
+    assert r.status == 0 and seen == [("cache", "rdap.example")]
+
+
+async def test_without_the_setting_nothing_changes():
+    http = Http(cache=Cache.memory())
+    assert http._source is None and not http.direct_hosts
+    assert Resolver(http).server == ""
+    s = Settings()
+    assert (s.source_proxy, s.source_ca, s.dns_server) == ("", "", "")
+    assert await source_proxy.problem(s) == ""
+
+
+class Writer:
+    def __init__(self):
+        self.sent, self.closed = b"", False
+
+    def write(self, data):
+        self.sent += data
+
+    async def drain(self):
+        pass
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.mark.parametrize("status, works", [(b"200 Connection Established", True), (b"403 Forbidden", False)])
+async def test_whois_goes_through_the_cache(monkeypatch, status, works):
+    asked, writer = [], Writer()
+
+    async def connect(host, port):
+        asked.append((host, port))
+        reader = asyncio.StreamReader()
+        reader.feed_data(b"HTTP/1.1 " + status + b"\r\n\r\nDomain Name: ZDP.COM\r\n")
+        reader.feed_eof()
+        return reader, writer
+
+    monkeypatch.setattr(asyncio, "open_connection", connect)
+    token = source_proxy.CURRENT.set("http://127.0.0.1:3128")
+    try:
+        text = await whois.whois_query("whois.registry.example", "zdp.com", Cache.memory())
+    finally:
+        source_proxy.CURRENT.reset(token)
+    assert asked == [("127.0.0.1", 3128)] and writer.closed
+    assert writer.sent.startswith(b"CONNECT whois.registry.example:43 HTTP/1.1\r\n")
+    assert text == ("Domain Name: ZDP.COM\r\n" if works else None)
+
+
+def test_addresses():
+    assert source_proxy.host_port("http://127.0.0.1:3128") == ("127.0.0.1", 3128)
+    assert source_proxy.server_port("127.0.0.2") == ("127.0.0.2", 53)
+    assert source_proxy.server_port("127.0.0.1:5353") == ("127.0.0.1", 5353)
+    assert source_proxy.server_port("::1") == ("::1", 53)
+    for bad in ("127.0.0.1:3128", "https://x:1", "http://x", ""):
+        with pytest.raises(ValueError):
+            source_proxy.host_port(bad)
+
+
+async def test_problems_are_found_before_a_run(monkeypatch, tmp_path):
+    async def refused(host, port):
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr(asyncio, "open_connection", refused)
+    ask = lambda **kw: source_proxy.problem(Settings(**kw))
+    assert "does not answer" in await ask(source_proxy="http://127.0.0.1:3128")
+    assert "SOURCE_PROXY" in await ask(source_proxy="127.0.0.1")
+    assert "SOURCE_CA" in await ask(source_proxy="http://127.0.0.1:3128", source_ca=str(tmp_path / "none.pem"))
+    assert "DNS_SERVER" in await ask(dns_server="resolver.example")
+
+
+def test_settings_from_the_environment(monkeypatch):
+    monkeypatch.setenv("DOMAINFINDER_SOURCE_PROXY", "http://127.0.0.1:3128")
+    monkeypatch.setenv("DOMAINFINDER_SOURCE_CA", "/ca.pem")
+    monkeypatch.setenv("DOMAINFINDER_DNS_SERVER", "127.0.0.2")
+    s = Settings.from_env(load_dotenv_file=False)
+    assert (s.source_proxy, s.source_ca, s.dns_server) == ("http://127.0.0.1:3128", "/ca.pem", "127.0.0.2")
+
+
+def test_an_empty_whois_server_field_is_not_the_next_line():
+    """IANA's answer for a TLD without WHOIS: "whois:" empty, then "status: ACTIVE"."""
+    assert whois.IANA_SERVER.search("whois:        \n\nstatus:       ACTIVE\n") is None
+    assert whois.IANA_SERVER.search("whois:        whois.nic.example\r\n").group(1) == "whois.nic.example"
+    assert whois.REGISTRAR_SERVER.search("Registrar WHOIS Server:\r\nRegistrar URL: https://x\r\n") is None

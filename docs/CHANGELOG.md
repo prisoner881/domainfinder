@@ -5,6 +5,22 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## Unreleased
+
+### Added
+- **Source lookups through a shared cache** (sourcecache), off unless set:
+  `DOMAINFINDER_SOURCE_PROXY`, `DOMAINFINDER_SOURCE_CA` and
+  `DOMAINFINDER_DNS_SERVER`. HTTP source requests and WHOIS go to the cache;
+  hosts it does not serve (keyed providers, some registrars' lookup pages) are
+  asked directly. Websites, TLS checks, questions to a domain's own or its
+  registry's nameservers, and the crt.sh database connection stay direct. A run
+  stops at the start if the cache or resolver does not answer; one that fails
+  later is a failed lookup like any other, never a reason to go around it.
+
+### Fixed
+- For a TLD without a WHOIS server, the next line of IANA's answer ("status:")
+  was taken for the server's name, and asked.
+
 ## 1.9.24 — 2026-12-15
 
 Full re-run of all 183 companies: owned on the 168 of the previous re-run

@@ -14,6 +14,7 @@ import re
 from ..cache import Cache
 from ..contacts import REDACTED
 from ..models import RdapInfo
+from ..source_proxy import CURRENT, open_whois
 
 WHOIS_SERVERS = {"edu": "whois.educause.edu"}
 WHOIS_TTL = 7 * 86400
@@ -93,7 +94,7 @@ async def whois_lookup(domain: str, cache: Cache, timeout: float = 8.0) -> RdapI
     if text is None:
         writer = None
         try:
-            reader, writer = await asyncio.wait_for(asyncio.open_connection(server, 43), timeout)
+            reader, writer = await asyncio.wait_for(open_whois(server), timeout)
             writer.write(f"{domain}\r\n".encode())
             await writer.drain()
             data = await asyncio.wait_for(reader.read(65536), timeout)
@@ -128,8 +129,8 @@ async def whois_lookup(domain: str, cache: Cache, timeout: float = 8.0) -> RdapI
 IANA_WHOIS = "whois.iana.org"
 REGISTRY_WHOIS = {"com": "whois.verisign-grs.com", "net": "whois.verisign-grs.com"}
 SERVER_TTL = 30 * 86400
-REGISTRAR_SERVER = re.compile(r"^\s*Registrar WHOIS Server:\s*(\S+)", re.I | re.M)
-IANA_SERVER = re.compile(r"^\s*whois:\s*(\S+)", re.I | re.M)
+REGISTRAR_SERVER = re.compile(r"^\s*Registrar WHOIS Server:[^\S\n]*(\S+)", re.I | re.M)
+IANA_SERVER = re.compile(r"^\s*whois:[^\S\n]*(\S+)", re.I | re.M)
 WHOIS_SPACING = 1.0  # seconds between queries to one WHOIS server
 _server_locks: dict[str, asyncio.Lock] = {}
 
@@ -147,7 +148,7 @@ async def whois_query(server: str, query: str, cache: Cache, ttl: int = WHOIS_TT
         writer = None
         text = None
         try:
-            reader, writer = await asyncio.wait_for(asyncio.open_connection(server, 43), timeout)
+            reader, writer = await asyncio.wait_for(open_whois(server), timeout)
             writer.write(f"{query}\r\n".encode())
             await writer.drain()
             chunks, size = [], 0
@@ -163,7 +164,8 @@ async def whois_query(server: str, query: str, cache: Cache, ttl: int = WHOIS_TT
         finally:
             if writer is not None:
                 writer.close()
-            await asyncio.sleep(WHOIS_SPACING)
+            if not CURRENT.get():  # the source cache spaces its queries itself
+                await asyncio.sleep(WHOIS_SPACING)
     if text is None:
         stale = cache.get_stale(key)
         return stale[0] if stale and isinstance(stale[0], str) else None
