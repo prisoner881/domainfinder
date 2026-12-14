@@ -193,17 +193,21 @@ async def run(
     seed = registrable(seed) or seed
     cache = Cache(settings.cache_dir / CACHE_FILE, settings.cache_ttl_hours * 3600, enabled=settings.use_cache,
                   max_stale=max(0, settings.cache_max_stale_days) * 86400)
-    http = Http(cache=cache, timeout=settings.http_timeout)
+    http = Http(cache=cache, timeout=settings.http_timeout, source_proxy=settings.source_proxy,
+                source_ca=settings.source_ca)
     if settings.hackertarget_cache_only:
         http.cache_only = ("https://api.hackertarget.com/",)
-    resolver = Resolver(http, cache=cache, mode=settings.dns_mode)
+    resolver = Resolver(http, cache=cache, mode=settings.dns_mode, server=settings.dns_server)
     collectors = Collectors(http=http, resolver=resolver, rdap=RdapClient(http), tls_check=settings.tls_check,
                             whois=settings.whois)
     from .sources.crtsh_db import CURRENT, CrtshDb
 
     db = (CrtshDb(limit=settings.crtsh_db_limit, search_timeout=settings.crtsh_db_timeout)
           if settings.crtsh_db else None)
+    from .source_proxy import CURRENT as SOURCE_PROXY
+
     token = CURRENT.set(db)
+    stoken = SOURCE_PROXY.set(settings.source_proxy)
     ptoken = PROVIDER.set(None)  # decided once the seed's organization is known
     try:
         return await _run(seed, supplied, settings, collectors, user_orgs or [], extra_brands or [], only_sources,
@@ -212,6 +216,7 @@ async def run(
     finally:
         PROVIDER.reset(ptoken)
         CURRENT.reset(token)
+        SOURCE_PROXY.reset(stoken)
         if db is not None:
             await db.aclose()
         await http.aclose()
@@ -658,6 +663,11 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
     if note:
         ctx.notes.append(note)
     ctx.notes.append(cache_note(collectors.http))
+    if settings.source_proxy:
+        n = collectors.http.source_cache
+        ctx.notes.append(f"source cache: {sum(n.values())} source requests, {n['HIT']} answered from it"
+                         + (f"; asked directly: {', '.join(sorted(collectors.http.direct_hosts))}"
+                            if collectors.http.direct_hosts else ""))
     from .sources.crtsh_db import CURRENT
 
     db = CURRENT.get()

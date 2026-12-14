@@ -63,6 +63,9 @@ class Settings:
     crtsh_db: bool = True  # try crt.sh's public PostgreSQL database before its web API
     crtsh_db_limit: int = 50_000  # identities per database search (the web API stops at 10,000)
     crtsh_db_timeout: float = 300.0  # seconds per database search (large organizations need minutes)
+    source_proxy: str = ""  # a shared cache for source lookups (source_proxy.py); websites never go there
+    source_ca: str = ""  # its CA certificate
+    dns_server: str = ""  # resolver to ask instead of the system's: IP or IP:port
     idn: str = "unicode"  # how internationalized names are written out: unicode | punycode
 
     @classmethod
@@ -104,5 +107,8 @@ class Settings:
             gleif=_bool("DOMAINFINDER_GLEIF", True),
             whoisxml_search=_env("DOMAINFINDER_WHOISXML_SEARCH", "both").lower() or "both",
             whoisxml_max_pages=_int("DOMAINFINDER_WHOISXML_MAX_PAGES", 1),
+            source_proxy=_env("DOMAINFINDER_SOURCE_PROXY"),
+            source_ca=_env("DOMAINFINDER_SOURCE_CA"),
+            dns_server=_env("DOMAINFINDER_DNS_SERVER"),
             idn="punycode" if _env("DOMAINFINDER_IDN").lower() == "punycode" else "unicode",
         )

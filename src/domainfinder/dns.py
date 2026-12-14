@@ -77,11 +77,13 @@ def _negative_ttl_doh(d: dict) -> int:
 
 
 class Resolver:
-    def __init__(self, http: Http, cache: Cache | None = None, mode: str = "auto", timeout: float = 6.0):
+    def __init__(self, http: Http, cache: Cache | None = None, mode: str = "auto", timeout: float = 6.0,
+                 server: str = ""):
         self.http = http
         self.cache = cache or Cache.memory()
         self.mode = mode
         self.timeout = timeout
+        self.server = server  # ask this resolver instead of the system's: IP or IP:port
         self._probe_lock = asyncio.Lock()
         self._effective: str | None = None if mode == "auto" else mode
         self._auth_failures = 0  # consecutive failed authoritative NS lookups
@@ -93,7 +95,12 @@ class Resolver:
         import dns.exception
         import dns.resolver
 
-        r = dns.asyncresolver.Resolver()
+        r = dns.asyncresolver.Resolver(configure=not self.server)
+        if self.server:
+            from .source_proxy import server_port
+
+            ip, r.port = server_port(self.server)
+            r.nameservers = [ip]
         r.lifetime = self.timeout
         try:
             ans = await r.resolve(name, rtype, raise_on_no_answer=False)

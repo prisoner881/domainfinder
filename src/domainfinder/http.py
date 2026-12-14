@@ -37,6 +37,9 @@ HOST_LIMITS: dict[str, tuple[int, float]] = {
 DEFAULT_LIMIT = (4, 0.0)
 RDAP_LIMIT = (3, 0.15)
 RETRY_STATUSES = {429, 500, 502, 503, 504}
+# Through the source cache: it keeps to each source's limits itself, for every address it sends from.
+# RDAP servers keep RDAP_LIMIT all the same: some registrars limit a whole network, not one address.
+SOURCE_PROXY_LIMIT = (16, 0.0)
 MAX_RETRY_AFTER = 60.0
 
 
@@ -124,6 +127,14 @@ def _parse_retry_after(value: str | None) -> float | None:
         return None
 
 
+def _not_a_source(url: str, e: Exception) -> bool:
+    """Whether the source cache refused the host: 403 to the CONNECT for https, a closed connection
+    for http. (A cache that is down raises ConnectError instead, and stays a failure.)"""
+    if isinstance(e, httpx.ProxyError):
+        return str(e).startswith("403")
+    return isinstance(e, httpx.RemoteProtocolError) and url.lower().startswith("http://")
+
+
 class _HostGate:
     def __init__(self, concurrent: int, interval: float):
         self.sem = asyncio.Semaphore(concurrent)
@@ -157,6 +168,8 @@ class Http:
         retries: int = 3,
         user_agent: str = USER_AGENT,
         client: httpx.AsyncClient | None = None,
+        source_proxy: str = "",
+        source_ca: str = "",
     ):
         self.cache = cache or Cache.memory()
         self.timeout = timeout
@@ -182,6 +195,18 @@ class Http:
             limits=httpx.Limits(max_connections=128, max_keepalive_connections=8),
             **common,
         )
+        # Optional third client, for sources only: through a shared cache. `fetch_page` never uses it.
+        self._source: httpx.AsyncClient | None = None
+        if source_proxy and client is None:
+            from .source_proxy import ssl_context
+
+            self._source = httpx.AsyncClient(
+                timeout=httpx.Timeout(timeout, pool=120.0),
+                limits=httpx.Limits(max_connections=64, max_keepalive_connections=32),
+                proxy=source_proxy, verify=ssl_context(source_ca), **{**common, "trust_env": False},
+            )
+        self.direct_hosts: set[str] = set()  # API hosts the source cache does not serve (keyed providers, ...)
+        self.source_cache: Counter[str] = Counter()  # its answers: HIT, MISS, SHARED, BYPASS
         self._gates: dict[str, _HostGate] = {}
         self.stale_hosts: Counter[str] = Counter()  # host -> expired answers used after a failed lookup
         self.bot_checks: Counter[str] = Counter()  # host -> pages a bot check answered instead of the site
@@ -191,9 +216,14 @@ class Http:
         await self._client.aclose()
         if self._web is not self._client:
             await self._web.aclose()
+        if self._source is not None:
+            await self._source.aclose()
 
-    def _gate(self, host: str) -> _HostGate:
-        g = self._gates.get(host)
+    def _gate(self, host: str, proxied: bool = False) -> _HostGate:
+        key = f"proxy {host}" if proxied else host
+        g = self._gates.get(key)
+        if g is None and proxied and "rdap" not in host.split(".")[0]:
+            g = self._gates[key] = _HostGate(*SOURCE_PROXY_LIMIT)
         if g is None:
             # RDAP servers (registries' and registrars') rate limit bursts.
             c, i = HOST_LIMITS.get(host) or (RDAP_LIMIT if "rdap" in host.split(".")[0] else DEFAULT_LIMIT)
@@ -214,12 +244,14 @@ class Http:
     ) -> Response:
         host = url_host(url)
         method = "GET" if json_body is None else "POST"
-        client = self._web if web else self._client
         attempts = (self.retries if retries is None else retries) + 1
         last = Response(status=0, url=url, error="not attempted")
-        for attempt in range(attempts):
+        attempt = 0
+        while attempt < attempts:
             delay: float | None = None
-            async with self._gate(host):
+            proxied = self._source is not None and not web and host not in self.direct_hosts
+            client = self._source if proxied else self._web if web else self._client
+            async with self._gate(host, proxied):
                 self.stats[host] = self.stats.get(host, 0) + 1
                 try:
                     req = client.build_request(method, url, params=params, headers=headers, json=json_body,
@@ -240,16 +272,24 @@ class Http:
                         await resp.aclose()
                     hdrs = {k: resp.headers[k] for k in KEEP_HEADERS if k in resp.headers}
                     last = Response(status=resp.status_code, url=str(resp.url), text=text, headers=hdrs)
+                    if proxied:
+                        self.source_cache[resp.headers.get("x-source-cache", "none").split(";")[0]] += 1
                     if resp.status_code not in RETRY_STATUSES:
                         return last
                     delay = _parse_retry_after(resp.headers.get("retry-after"))
                 except (httpx.TransportError, httpx.DecodingError) as e:
+                    if proxied and _not_a_source(url, e):
+                        log.debug("%s is not served by the source cache; asking it directly", host)
+                        self.direct_hosts.add(host)
+                        self.stats[host] -= 1
+                        continue  # the same attempt again, directly
                     last = Response(status=0, url=url, error=f"{type(e).__name__}: {e}"[:300])
             if attempt + 1 < attempts:
                 if delay is None:
                     delay = min(2 ** (attempt + 1), 30) + random.uniform(0, 1)
                 log.debug("retrying %s in %.1fs (%s)", url, delay, last.status or last.error)
                 await asyncio.sleep(delay)
+            attempt += 1
         return last
 
     async def get(

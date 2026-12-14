@@ -188,6 +188,18 @@ Every crt.sh search (`crtsh-org`, `crtsh-san`, `acq-ct`, and the seed's organiza
 * **Turning it off:** `--no-crtsh-db` or `DOMAINFINDER_CRTSH_DB=0`.
 * It is the same data from the same operator: when crt.sh is down entirely, both routes fail.
 
+### Shared source cache (optional)
+
+With [sourcecache](https://github.com/prisoner881/sourcecache) running, put this in `.env`:
+
+```
+DOMAINFINDER_SOURCE_PROXY=http://127.0.0.1:3128
+DOMAINFINDER_SOURCE_CA=/path/to/sourcecache-ca.pem
+DOMAINFINDER_DNS_SERVER=127.0.0.2
+```
+
+Lookups at public sources, WHOIS and DNS then go through it. The candidates' websites and TLS certificates, and the questions put to a domain's own or its registry's nameservers, never do. Don't set `HTTPS_PROXY` for this: it applies to websites too. domainfinder's own cache still comes first. The run's notes say how many requests the source cache answered.
+
 ### 2. Candidate sources
 
 | Source | Free | What it does |
