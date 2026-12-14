@@ -923,6 +923,9 @@ def cache_note(http) -> str:
     if http.stale_hosts:
         note += "; fresh lookups failed, older cached answers used: " + ", ".join(
             f"{host} {n}" for host, n in http.stale_hosts.most_common(6))
+    if http.bot_checks:
+        note += (f"; {sum(http.bot_checks.values())} page(s) answered by a bot check (a copy from the last 7 days "
+                 "used where there was one): " + ", ".join(h for h, _ in http.bot_checks.most_common(6)))
     return note
 
 

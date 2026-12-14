@@ -1202,19 +1202,28 @@ class Scorer:
             score += bonus
         if self.review <= score < self.high and not flags["different_org"] and any(
                 e.kind == "subsidiary" and e.points > 0 for e in ev) and any(
-                e.kind in INFRA_KINDS and e.kind != "redirect" and e.strength is Strength.STRONG and e.points > 0
+                (e.kind in INFRA_KINDS and e.kind != "redirect" and e.strength is Strength.STRONG
+                 or e.kind == "spf_seed") and e.points > 0
                 for e in ev):
             # The domain carries the exact name of a subsidiary the
             # organization lists in its own SEC filing (Exhibit 21), and runs
             # on the organization's own infrastructure (its mail tenant, DNS,
             # network or verification token): two independent sources, one of
             # them the organization's own word. A redirect alone does not
-            # count here: anyone can point a name at the seed.
+            # count here: anyone can point a name at the seed. Its SPF record
+            # including the organization's own (its mail is sent by the
+            # organization's servers) counts as infrastructure here (S4).
             bonus = self.high - score
             ev.append(Evidence("subsidiary_infra", Strength.WEAK, bonus,
                                "a subsidiary the organization lists in its SEC filing, on the organization's "
                                "own infrastructure"))
             score += bonus
+            if not strong:
+                # Only the SPF include ties it (medium alone): with the filing's
+                # word it is the pair that decides, so the pair counts as the
+                # strong, controlling evidence.
+                strong = {"subsidiary_infra"}
+                control = True
         if self.review <= score < self.high and not flags["different_org"] and (valid_ct or any(
                 e.kind == "cert_org" and e.points > 0 for e in ev)) and any(
                 e.kind in ("registrar_brand", "registrar_region") and e.points > 0 for e in ev):

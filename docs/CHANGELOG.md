@@ -5,6 +5,47 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.23 — 2026-12-14
+
+Found by the NAICS expansion (manufacturing and part of wholesale, audited
+against researched footprints). Re-run over every prior company (168) before
+release: owned 23,651 → 23,623 on the 163 companies of the 1.9.22 re-run. The
+five companies behind most of the drop were also run on 1.9.22 the same day: it
+loses the same domains (their sites, certificates or DNS changed), and these
+rules lose none that it finds, except seven behind a reverse-IP answer a
+cache-only re-run may not ask for. One of the five gains 205 owned domains.
+
+### Added
+- **A filed subsidiary sending mail through the organization's SPF is owned**
+  (S4). A domain carrying the exact name of a subsidiary in the organization's
+  SEC filing, whose SPF record includes the organization's own, now qualifies
+  like one on the organization's mail tenant or DNS. Measured over every prior
+  company: 13 domains move from review to owned, all real subsidiaries.
+- **The organization's own DNS under a sibling domain counts as its own** (H2).
+  A nameserver domain named for the seed's brand (`zdpdns.com` or `zdp.net`
+  for `zdp.com`, `zynt.com` for `zyntara.com`) that serves hundreds of
+  domains was taken for a shared DNS service, so its HackerTarget list was
+  dropped; now its domains are candidates. Not for a seed that is itself a
+  DNS, cloud or hosting provider, whose service domains carry its brand and
+  serve its customers.
+
+### Fixed
+- **A managed-DNS pool is recognized more reliably** (P3). When a nameserver
+  list is capped, the share of its domains carrying the seed's whole set and
+  its provider's default zone contact decides whether they are the provider's
+  other customers. That share varies from run to run (0% to 44% for one seed),
+  so the cutoff is now 5% instead of 25%: below it, one seed's review list
+  filled with dozens of unrelated domains. The measured portfolios of seeds
+  with a provider-default contact stay under 2%.
+- **A bot check's page no longer stands in for the site** (R17). A page that a
+  bot-protection service serves instead of the site (Cloudflare's "Just a
+  moment...", SiteGround's captcha, Imperva, DataDome, PerimeterX, a generic
+  "request is being verified") is never cached and never read for evidence: a
+  real copy of the page from the last 7 days is used where there is one, and
+  the report says how many pages a bot check answered. One in sixteen cached
+  pages was such a check; a seed homepage behind one lost its copyright name
+  and its links. The tool never tries to get past a check.
+
 ## 1.9.22 — 2026-12-10
 
 Found by the NAICS expansion (utilities and construction, audited against
@@ -356,7 +397,7 @@ Found by the research-based audit (a bank, sector 52; an industrial distributor,
 - **"Nameservers under the seed's domain" no longer depends on which NS set
   the resolver returned.** Some zones are delegated by their registry to the
   seed's own nameservers but list a CDN's nameservers inside the zone
-  (bank-style ccTLDs, `.brand` TLD sites). A recursive resolver
+  (a bank-style set of ccTLDs, `.brand` TLD sites). A recursive resolver
   returns either set depending on its cache, so the same domains came out
   owned or needs review on one run and rejected on the next. Candidates that
   are not owned and have some positive evidence now get one query to their

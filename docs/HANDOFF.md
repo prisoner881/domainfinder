@@ -1,6 +1,6 @@
 # domainfinder: project handoff
 
-As of 2026-12-10 (release 1.9.22). This document is for whoever picks up
+As of 2026-12-14 (release 1.9.23). This document is for whoever picks up
 development next: a new Claude Code session, a cloud session or a person. Read
 it once in full, then use it as a reference alongside [README.md](README.md)
 (behavior) and [CHANGELOG.md](CHANGELOG.md) (every change).
@@ -18,7 +18,7 @@ repository on the maintainer's machine.
 |---|---|
 | What | **domainfinder**: a Python CLI. Give it one root domain, and it lists the other domains the same organization owns or operates, each with a score and its evidence. |
 | Repository | `prisoner881/domainfinder`, public, MIT license. Changes go straight to `main`. |
-| Released version | 1.9.22 |
+| Released version | 1.9.23 |
 | Language / deps | Python ≥ 3.11: httpx, dnspython, tldextract, cryptography, rich, python-dotenv, idna, psycopg (crt.sh's public database). Dev: pytest, respx. |
 | Size | About 8,400 lines in `src/`; about 450 offline tests |
 | Current activity | The first validation run (~100 companies, all 20 NAICS sectors) is complete (section 7). An expansion run is in progress: five new companies per sector, each audited against researched ground truth; every proposed rule is re-run over all prior companies before release (section 8). |
@@ -71,7 +71,7 @@ repository on the maintainer's machine.
   and `tests/test_cli.py` asserts it.
 - **Every code change** updates `docs/CHANGELOG.md` and the README where
   behavior changes, and adds tests in `tests/test_v<version>.py`
-  (`test_v1921.py` for 1.9.21, `test_v1922.py` for 1.9.22).
+  (`test_v1922.py` for 1.9.22, `test_v1923.py` for 1.9.23).
 - **No real company names in the repository** (docs, code, tests, commit
   messages). Use the fictional "Zyntara Data Processing, Inc." / `zdp.com`
   and generic descriptions ("a payments processor"). Infrastructure providers
@@ -447,7 +447,7 @@ EOF
 
 ## 8. Open work
 
-1.9.22 is released. The NAICS expansion (below) is in progress.
+1.9.23 is released. The NAICS expansion (below) is in progress.
 
 ### NAICS expansion (started 2026-12-04)
 - **Method:** the maintainer asked for five more companies per NAICS sector,
@@ -467,9 +467,10 @@ EOF
   the next day. Re-runs use cached HackerTarget answers only (1.9.20), so new
   companies get the quota. The runners resume by themselves after a crash or
   reboot (each result is renamed into place only when complete).
-- **Where it stands at 1.9.22:** the original corpus (sectors 11–23 and part
+- **Where it stands at 1.9.23:** the original corpus (sectors 11–23 and part
   of 31–33, 123 companies) plus the expansion's new companies through
-  construction (163 in the re-run corpus). The 1.9.18 to 1.9.22 re-runs lost
+  construction and most of manufacturing (168 in the re-run corpus). The
+  1.9.18 to 1.9.23 re-runs lost
   no owned domain to code: every owned→other change was real-world drift or a
   source outage (crt.sh's database unreachable or its row limit, HackerTarget
   quota, bot checks), each checked. Owned on the 123: 19,326 (1.9.17) →
@@ -478,10 +479,17 @@ EOF
   NS), N1 (the organization's name from SEC EDGAR when the seed names none:
   one company went from about 0 to 54 owned, another from 1 to 8);
   SecurityTrails and DomainTools sources (inert without keys).
-- **Next batch, first:** R17 (a bot-check page: use the seed's page from the
-  last 7 days; 7 seeds hit, each losing its copyright name and homepage
-  links), P3 (the managed-DNS pool test varies run to run), S4 (SPF that
-  includes the seed's own SPF record plus an SEC subsidiary name).
+- **1.9.23:** R17 (a bot check's page is
+  never cached or read; a real copy from the last 7 days stands in; one in
+  sixteen cached pages was a check, 7 seeds lost their homepage evidence); S4
+  (an SEC-filed subsidiary whose SPF includes the organization's own: owned;
+  13 review rows measured, all real subsidiaries); H2 (the organization's own
+  DNS under a sibling domain named for its brand is not a shared service: six
+  seeds had their own nameservers' lists dropped).
+  P3 (a managed-DNS pool is recognized from 5% matches instead of 25%: the
+  share swung between 0% and 44% from run to run for one seed, whose review
+  list then filled with the provider's other customers; genuine portfolios with
+  a provider-default contact sit under 2%).
 - **Candidates for the next batch** (not built):
   - **P2:** the brand's plural or singular as a .com.
   - **D2:** brand names from the 10-K text, checked as .com spellings

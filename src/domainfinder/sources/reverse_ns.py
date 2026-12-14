@@ -21,7 +21,7 @@ TTL = 7 * 86400
 SHARED_NS_COUNT = 200
 # A capped list whose answered domains carry the seed's NS set at least this
 # often (with at least this many answers) is a managed-DNS pool too.
-POOL_SHARE = 0.25
+POOL_SHARE = 0.05
 POOL_MIN_ANSWERED = 40
 # HackerTarget's free tier answers at most this many domains per query,
 # alphabetically: a full list is a truncated one.
@@ -176,7 +176,10 @@ class HackerTargetSource(Source):
             # a.ns.zdp.com, or a nameserver in a network registered to the seed's
             # organization: the seed's own DNS, never a provider's, however many
             # domains it serves (a company's own registrations).
-            own_ns = registrable(h) == ctx.seed.domain or await ns_on_own_network(ctx, h)
+            # Nor one under a sibling domain carrying the organization's brand
+            # (zdpdns.com, zdp.net, zynt.com for zyntara.com).
+            own_ns = (registrable(h) == ctx.seed.domain or brand_ns(ctx, registrable(h) or "")
+                      or await ns_on_own_network(ctx, h))
             if how == "union" and len(found) >= SHARED_NS_COUNT and not own_ns:
                 # Not the seed's own nameserver: a DNS service shared by many
                 # unrelated domains. Don't pull them in; tell the scorer.
@@ -232,6 +235,19 @@ CDN_NETBLOCK = re.compile(r"cloudflare|akamai|fastly|sucuri|incapsula|imperva|am
 # A reverse-IP answer this long means shared hosting, not the seed's own server.
 SHARED_IP_COUNT = 50
 REVERSE_IP_MAX_ADDRESSES = 2
+
+
+def brand_ns(ctx: SourceContext, domain: str) -> bool:
+    """A nameserver domain named for the seed's brand: zdpdns.com or zdp.net
+    for zdp.com, zynt.com for zyntara.com. Not for a seed that is itself a
+    DNS, cloud or hosting provider: its service's domains carry its brand too,
+    and serve its customers."""
+    prov = PROVIDER.get()
+    if not domain or (prov is not None and prov.active):
+        return False
+    lab = domain.split(".")[0].lower()
+    return any(len(b) >= 3 and lab.startswith(b) or len(lab) >= 4 and b.startswith(lab)
+               for b in (x.lower() for x in ctx.brand_labels) if b)
 
 
 async def ns_on_own_network(ctx: SourceContext, host: str) -> bool:

@@ -139,7 +139,8 @@ def _run_together(title: str) -> str:
 
 def registrant_for_domain(tickers: dict, domain: str) -> str:
     """The SEC registrant whose name or ticker IS the seed's label, for a seed
-    whose own pages name no organization: zyntaradataprocessing.com → 'ZYNTARA DATA PROCESSING INC' (name run together), quil.com → 'QUILLON WIDGETS CORP'
+    whose own pages name no organization: zyntaradataprocessing.com → 'ZYNTARA
+    DATA PROCESSING INC' (name run together), quil.com → 'QUILLON WIDGETS CORP'
     (ticker QUIL, and the name starts with it). Exactly one registrant must
     match; anything looser (a ticker alone, a partial name) is a guess."""
     label = re.sub(r"[^a-z0-9]", "", domain.split(".")[0].lower())

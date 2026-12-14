@@ -6,6 +6,7 @@ import asyncio
 import email.utils
 import logging
 import random
+import re
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -80,6 +81,27 @@ def json_answer(r: "Response", key: str | None = None) -> bool:
 
 
 PAGE_MAX_STALE = 7 * 86400  # a web page stands in for a failed connection this long
+
+# Pages a bot-protection service serves instead of the site (Cloudflare,
+# SiteGround, Imperva/Incapsula, DataDome, PerimeterX, a generic "verifying"
+# page). The title "Just a moment..." is Cloudflare's challenge on any status.
+BOT_TITLE = re.compile(r"<title>\s*Just a moment\.\.\.\s*</title>", re.I)
+BOT_MARK = re.compile(
+    r"challenges\.cloudflare\.com|/\.well-known/sgcaptcha|Attention Required! \| Cloudflare|_Incapsula_Resource"
+    r"|captcha-delivery\.com|px-captcha|request is being verified", re.I)
+
+
+def bot_check(resp: Response) -> bool:
+    """A bot check's page, not the site's: a challenge status (202, 403, 429,
+    503) carrying a protection service's challenge, Cloudflare's 'Just a
+    moment...' page, or a short page that is nothing but a challenge (a real
+    page may embed a challenge widget for a form)."""
+    head = (resp.text or "")[:20_000]
+    if BOT_TITLE.search(head):
+        return True
+    if not BOT_MARK.search(head):
+        return False
+    return resp.status in (202, 403, 429, 503) or (resp.status == 200 and len(resp.text or "") < 15_000)
 
 
 @dataclass
@@ -162,6 +184,7 @@ class Http:
         )
         self._gates: dict[str, _HostGate] = {}
         self.stale_hosts: Counter[str] = Counter()  # host -> expired answers used after a failed lookup
+        self.bot_checks: Counter[str] = Counter()  # host -> pages a bot check answered instead of the site
         self.stats: dict[str, int] = {}
 
     async def aclose(self) -> None:
@@ -374,7 +397,8 @@ class Http:
         waiting still has the redirects that did come back."""
         key = f"PAGE {url}"
         cached = self.cache.get(key, ttl)
-        if cached is not None:
+        if cached is not None and not bot_check(Response.from_cache(cached["resp"])):
+            # (a bot check cached by an earlier version is asked again)
             hops = [Hop(**h) for h in cached["hops"]]
             return hops, Response.from_cache(cached["resp"])
         hops: list[Hop] = []
@@ -392,6 +416,16 @@ class Http:
                 continue
             break
         resp.text = resp.text[:max_bytes]
+        if resp.status and bot_check(resp):
+            # A bot check stands in front of the site: its page says nothing
+            # about the site. A real copy from the last days stands in; never
+            # try to get past the check, and never cache the check itself
+            # (it would replace that copy).
+            self.bot_checks[url_host(url) or url] += 1
+            recent = self.recent_page(url)
+            if recent is not None:
+                return recent
+            return hops, resp
         if resp.status:
             self.cache.set(key, {"hops": [h.__dict__ for h in hops], "resp": resp.to_cache()})
         elif len(hops) == 1:
@@ -406,7 +440,7 @@ class Http:
     def recent_page(self, url: str) -> tuple[list[Hop], Response] | None:
         """The cached page for `url` if it is at most PAGE_MAX_STALE old."""
         hit = self.cache.get_stale(f"PAGE {url}")
-        if hit is None or hit[1] > PAGE_MAX_STALE:
+        if hit is None or hit[1] > PAGE_MAX_STALE or bot_check(Response.from_cache(hit[0]["resp"])):
             return None
         self.stale_hosts["web pages"] += 1
         log.info("using a page %.1f days old for %s (no answer now)", hit[1] / 86400, url)
