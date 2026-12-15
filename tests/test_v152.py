@@ -32,14 +32,9 @@ async def test_failed_registrar_lookup_is_retried_and_completes_the_same_record(
     await http.aclose()
 
 
-def test_rdap_hosts_get_gentler_pacing_and_the_candidate_cap_is_3000():
-    import inspect
-
-    from domainfinder import pipeline
-
+def test_rdap_hosts_get_gentler_pacing():
     gate = Http()._gate("rdap.registrar.example")
     assert (gate.sem._value, gate.interval) == RDAP_LIMIT
-    assert inspect.signature(pipeline.run).parameters["max_candidates"].default == 3000
 
 
 def test_review_notes_appear_in_csv_and_table():

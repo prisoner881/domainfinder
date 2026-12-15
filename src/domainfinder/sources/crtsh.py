@@ -53,6 +53,26 @@ class CtRows(list):
         return len(self) >= self.cap - 10
 
 
+def merge_earlier(rows: list[dict], earlier: list[dict], current_only: bool = False) -> list[dict]:
+    """A cut-off answer, plus what earlier cut-off answers to the same search
+    saw. A search past the row limit returns an arbitrary part, another one
+    each time; a certificate once logged stays a fact. Of the earlier rows,
+    the latest one per organization and common name is kept."""
+    def key(r: dict) -> tuple[str, str]:
+        return str(r.get("name_value") or ""), str(r.get("common_name") or "")
+
+    seen = {key(r) for r in rows}
+    today = _now().strftime("%Y-%m-%dT%H:%M:%S")
+    kept: dict[tuple[str, str], dict] = {}
+    for r in earlier:
+        k, until = key(r), str(r.get("not_after") or "")
+        if k in seen or (current_only and until < today):
+            continue
+        if k not in kept or until > str(kept[k].get("not_after") or ""):
+            kept[k] = r
+    return [*rows, *kept.values()]
+
+
 async def crtsh_json(http: Http, params: dict[str, str], timeout: float) -> CtRows | None:
     """A crt.sh search: the public database first, the web API if that fails."""
     from .crtsh_db import CURRENT
@@ -65,6 +85,10 @@ async def crtsh_json(http: Http, params: dict[str, str], timeout: float) -> CtRo
             return CtRows(cached, "database", db.limit)
         rows = await db.search(params, timeout)
         if rows is not None:
+            if CtRows(rows, "database", db.limit).truncated:
+                earlier = http.cache.get_stale(key)
+                if earlier is not None and isinstance(earlier[0], list):
+                    rows = merge_earlier(rows, earlier[0], current_only=params.get("exclude") == "expired")
             http.cache.set(key, rows)
             return CtRows(rows, "database", db.limit)
     found = await _crtsh_web(http, params, timeout)
@@ -133,6 +157,22 @@ def collect_org_hits(rows: list[dict], org_names: list[str], hits: dict[str, CtO
             h.current = True
 
 
+def search_forms(names: list[str]) -> list[list[str]]:
+    """How to search crt.sh for each name. Its search ignores '&' but not
+    'and': 'Zyntara & Quillon' finds both spellings, 'Zyntara and Quillon'
+    only its own. So a name with 'and' is searched with '&', and again as
+    written when that answer is cut off at the row limit."""
+    out: list[list[str]] = []
+    done: set[str] = set()
+    for name in names:
+        amp = re.sub(r"(?i)\s+and\s+", " & ", name)
+        if amp.lower() in done:
+            continue
+        done.add(amp.lower())
+        out.append([amp] if amp == name else [amp, name])
+    return out
+
+
 class CrtshOrgSource(Source):
     name = "crtsh-org"
     description = "crt.sh: certificates whose Subject O= is the seed's organization"
@@ -142,17 +182,19 @@ class CrtshOrgSource(Source):
             ctx.notes.append("crtsh-org: no organization name known for the seed (use --org)")
             return []
         hits: dict[str, CtOrgHit] = {}
-        for org in ctx.org_names[:3]:
+        for forms in search_forms(ctx.org_names[:3]):
             for extra in ({"exclude": "expired"}, {}):
-                rows = await crtsh_json(ctx.http, {"O": org, **extra}, self.settings.crtsh_timeout)
-                if rows is None:
-                    ctx.notes.append(f"crtsh-org: query O={org!r} {extra or ''} failed")
-                    continue
-                if rows.truncated:
+                for org in forms:
+                    rows = await crtsh_json(ctx.http, {"O": org, **extra}, self.settings.crtsh_timeout)
+                    if rows is None:
+                        ctx.notes.append(f"crtsh-org: query O={org!r} {extra or ''} failed")
+                        continue
+                    collect_org_hits(rows, ctx.org_names, hits)
+                    if not rows.truncated:
+                        break  # the first form finds everything the next one does
                     route = "database" if rows.backend == "database" else "web API"
                     ctx.notes.append(f"crtsh-org: O={org!r} hit the {rows.cap:,}-row limit of crt.sh's "
                                      f"{route}; results truncated")
-                collect_org_hits(rows, ctx.org_names, hits)
         hits.pop(ctx.seed.domain, None)
         ctx.ct_org_domains.update(hits)
         out = make_candidates(hits.keys(), self.name, ctx.seed.domain)

@@ -5,6 +5,42 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.24 — 2026-12-15
+
+Full re-run of all 183 companies: owned on the 168 of the previous re-run
+27,393 → 27,776. Every owned domain that dropped was traced: renamed or moved
+nameservers, a homepage now blocked, crt.sh's partial answers and changed
+certificates, none to a new rule. The largest organization went from 1,399 to
+1,875 owned with the higher candidate cap.
+
+### Documentation
+- The README lists every setting with its default and option, describes the
+  validation as it is done now, and no longer names an old version. Five
+  settings were undocumented. The handoff covers every module and source and the
+  current state of the work. `tests/test_docs.py` fails when a setting, option,
+  source, data file, module or scoring weight is missing from the docs.
+
+### Changed
+- **`--max-candidates` defaults to 5000** (was 3000). The largest
+  organization in the corpus found 3,343 candidates, and 571 more in the
+  second pass: the cap cut its domains on the organization's own nameservers
+  and the whole second pass. Taking a fair share from each source instead was
+  tried and lost more (it cut brand sites other domains redirect to).
+
+### Fixed
+- **A cut-off crt.sh answer keeps what earlier runs saw** (T3). For the
+  largest organizations crt.sh returns an arbitrary part of the certificates
+  (50,000 from its database), another part each time, so domains came and went
+  between runs. The latest earlier certificate per organization and common
+  name is now added to a cut-off answer. No extra query. 20 of 168 companies
+  in the corpus hit the limit.
+- **An organization name with "and" is searched with "&"** (T6). crt.sh
+  ignores "&" but not "and": the "&" form finds both spellings, the "and" form
+  only its own, and one seed's main certificate search was lost that way. The
+  name as written is searched too when the first answer is cut off.
+- **A copyright holder ends at its legal form** (C3) when a sentence goes on:
+  "© 2026 Zyntara Inc. is an equal opportunity employer" names Zyntara Inc.
+
 ## 1.9.23 — 2026-12-14
 
 Found by the NAICS expansion (manufacturing and part of wholesale, audited

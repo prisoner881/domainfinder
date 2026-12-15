@@ -49,6 +49,11 @@ COPYRIGHT = re.compile(
 NAME_END = re.compile(
     r"\s(?:all\s+rights|tous\s+droits|todos\s+los\s+derechos|alle\s+rechte|privacy|terms|cookie|legal|sitemap"
     r"|site\s+map|contact|-\s|–\s|—\s)", re.I)
+# "Zyntara Inc. is an equal opportunity employer": a sentence that goes on
+# after the holder's legal form.
+AFTER_LEGAL_FORM = re.compile(
+    r"^(.*?\b(?:inc|incorporated|llc|l\.l\.c|ltd|limited|corp|corporation|company|plc|gmbh)\b\.?)\s+"
+    r"(?:is|are|has|have|does|reserves|and\s+its|or\s+its)\s", re.I)
 # Credits for whoever built the site, not the site's owner.
 AGENCY_CREDIT = re.compile(r"\b(?:website|site|web\s+design|design(?:ed)?|developed|powered|built|made|"
                            r"hosted|created|crafted)\s+(?:and\s+\w+\s+)?by\b", re.I)
@@ -69,6 +74,9 @@ def extract_copyright(html: str) -> list[str]:
         cut = NAME_END.search(" " + name)
         if cut:
             name = name[:max(0, cut.start() - 1)]
+        tail = AFTER_LEGAL_FORM.match(name)
+        if tail:
+            name = tail.group(1)
         name = name.strip(" ,;:.-–—").strip()
         if not name or AGENCY_CREDIT.search(before.split("\n")[-1] + " " + name):
             continue

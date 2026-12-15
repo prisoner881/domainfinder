@@ -1,6 +1,6 @@
 # domainfinder: project handoff
 
-As of 2026-12-14 (release 1.9.23). This document is for whoever picks up
+As of 2026-12-15 (release 1.9.24). This document is for whoever picks up
 development next: a new Claude Code session, a cloud session or a person. Read
 it once in full, then use it as a reference alongside [README.md](README.md)
 (behavior) and [CHANGELOG.md](CHANGELOG.md) (every change).
@@ -18,10 +18,10 @@ repository on the maintainer's machine.
 |---|---|
 | What | **domainfinder**: a Python CLI. Give it one root domain, and it lists the other domains the same organization owns or operates, each with a score and its evidence. |
 | Repository | `prisoner881/domainfinder`, public, MIT license. Changes go straight to `main`. |
-| Released version | 1.9.23 |
+| Released version | 1.9.24 |
 | Language / deps | Python ≥ 3.11: httpx, dnspython, tldextract, cryptography, rich, python-dotenv, idna, psycopg (crt.sh's public database). Dev: pytest, respx. |
-| Size | About 8,400 lines in `src/`; about 450 offline tests |
-| Current activity | The first validation run (~100 companies, all 20 NAICS sectors) is complete (section 7). An expansion run is in progress: five new companies per sector, each audited against researched ground truth; every proposed rule is re-run over all prior companies before release (section 8). |
+| Size | About 9,300 lines in `src/`; more than 500 offline tests |
+| Current activity | The NAICS expansion: 15 more companies in each of the 20 sectors, each audited against researched ground truth; every proposed rule is re-run over all prior companies before release (section 8). The first validation run (~100 companies) is complete (section 7). |
 
 ---
 
@@ -69,12 +69,19 @@ repository on the maintainer's machine.
 - **Versioning:** bug fixes bump the last number (1.9.x); significant features
   bump the middle one. The version lives in `src/domainfinder/__init__.py`,
   and `tests/test_cli.py` asserts it.
+- **Documentation is part of every push.** `tests/test_docs.py` fails when a
+  setting, option, source, data file, module or scoring weight is missing from
+  the docs or differs from them. What it cannot see (limitations, open work,
+  status, this file's prose) is read before each release.
 - **Every code change** updates `docs/CHANGELOG.md` and the README where
   behavior changes, and adds tests in `tests/test_v<version>.py`
-  (`test_v1922.py` for 1.9.22, `test_v1923.py` for 1.9.23).
+  (`test_v1923.py` for 1.9.23, `test_v1924.py` for 1.9.24).
 - **No real company names in the repository** (docs, code, tests, commit
   messages). Use the fictional "Zyntara Data Processing, Inc." / `zdp.com`
-  and generic descriptions ("a payments processor"). Infrastructure providers
+  and generic descriptions ("a payments processor"). The maintainer's commit
+  tool refuses a commit that names an analyzed company. The history was
+  rewritten on 2026-12-14 to remove such names, so clones made before that day
+  must be deleted and cloned again, never merged. Infrastructure providers
   may be named (MarkMonitor, CSC, Cloudflare, Akamai, Proofpoint, crt.sh,
   GLEIF, SEC EDGAR, WhoisXML, HackerTarget, ...).
 - **A fix release does not restart the validation run.** A company with a
@@ -99,7 +106,7 @@ seed domain
        netblock owner; then GLEIF family and SEC Exhibit 21 subsidiaries
   └─ 2. candidate sources (crt.sh org/SAN, TLD sweeps, seed links, EDGAR,
        Wikidata, reverse NS, reverse IP, optional paid sources)
-  └─ fingerprint every candidate (up to --max-candidates, default 3000)
+  └─ fingerprint every candidate (up to --max-candidates, default 5000)
   └─ 3. score: evidence → channels → gates → owned / review / rejected
   └─ second pass from owned/review domains: CSP, certificate SANs,
        redirect targets, acquisition CT search, then re-score to a fixpoint
@@ -129,7 +136,11 @@ seed domain
 | `collectors/whois.py` | Port-43 WHOIS (registry → registrar), ICANN-format parsing |
 | `collectors/gleif.py` | GLEIF entity (exact name match), family, parent preference |
 | `collectors/web.py`, `tls.py`, `dnsinfo.py` | Homepage (links, canonical, CSP, analytics, copyright); live certificate; DNS records |
-| `sources/*.py` | Candidate sources (below) |
+| `sources/base.py`, `crtsh.py`, `crtsh_db.py` | The source interface; crt.sh searches through its public database or web API, merging cut-off answers |
+| `sources/cctld.py`, `links.py`, `provider_infra.py` | TLD sweeps and the organization's full names as .com; links, CSP and certificate of the seed; a provider seed's own service domains |
+| `sources/edgar.py`, `wikidata.py` | SEC Exhibit 21 subsidiaries and the registrant's name; Wikidata subsidiaries |
+| `sources/reverse_ns.py`, `whoisxml.py`, `paid.py` | HackerTarget and ViewDNS reverse NS and reverse IP; WhoisXML; SecurityTrails and DomainTools |
+| `banner.py`, `__main__.py` | The start banner; `python -m domainfinder` |
 | `data/*.txt` | Provider lists: brand-protection registrars, registrar families, holding pages, parking, privacy proxies, shared DNS/hosting/mail/SPF, selectable DNS, ccTLD and gTLD lists, common third parties |
 
 ### Candidate sources
@@ -146,7 +157,7 @@ seed domain
 | `hackertarget` | on | Reverse NS; capped lists merged and DNS-checked |
 | `hackertarget-ip` | on | Reverse IP, only on the organization's own networks |
 | `hackertarget-ns` | on | Second pass (1.9.18): reverse NS on the organization's own nameserver hosts that the seed no longer uses |
-| `viewdns`, `whoisxml`, `securitytrails`, `domaintools` | key needed | Optional; completely inert without a key (unreleased: SecurityTrails and DomainTools implemented, previously stubs) |
+| `viewdns`, `whoisxml`, `securitytrails`, `domaintools` | key needed | Optional; completely inert without a key |
 
 ### Scoring (details in README "Scoring" and "Evidence channels")
 - **Weighted evidence kinds** (`verify.WEIGHTS`), each with a strength. For
@@ -382,6 +393,24 @@ EOF
   (V1); names on the organization's own certificate (S2);
   BrandShelter as corporate DNS (B1); no .gov/.mil names from
   certificates alone (G1).
+- **1.9.22:** H1 (one nameserver's HackerTarget error no longer ends reverse
+  NS), N1 (the organization's name from SEC EDGAR when the seed names none:
+  one company went from about 0 to 54 owned, another from 1 to 8);
+  SecurityTrails and DomainTools sources (inert without keys).
+- **1.9.23:** R17 (a bot check's page is never cached or read; a real copy from the last 7 days stands in; one in
+  sixteen cached pages was a check, 7 seeds lost their homepage evidence); S4
+  (an SEC-filed subsidiary whose SPF includes the organization's own: owned;
+  13 review rows measured, all real subsidiaries); H2 (the organization's own
+  DNS under a sibling domain named for its brand is not a shared service: six
+  seeds had their own nameservers' lists dropped); P3 (a managed-DNS pool is recognized from 5% matches instead of 25%: the
+  share swung between 0% and 44% from run to run for one seed, whose review
+  list then filled with the provider's other customers; genuine portfolios with
+  a provider-default contact sit under 2%).
+- **1.9.24:** T3 (a crt.sh answer cut off at its row limit keeps what earlier
+  runs saw), T6 (a name with "and" is searched with "&"), C3 (a copyright
+  holder ends at its legal form), `--max-candidates` 5000 (the largest
+  organization found 3,900 candidates; a fair share per source was tried and
+  lost more). Docs checked by `tests/test_docs.py`.
 
 ---
 
@@ -425,8 +454,9 @@ EOF
   under the subsidiary.
 - **Hotel and timeshare brands on a group's shared infrastructure** are owned
   under the shared-infrastructure policy. Debatable.
-- **Occasional run-to-run flakes:** a double DNS failure, an intermittent
-  same-NS-set miss, quota-limited reverse NS.
+- **Run-to-run changes:** a DNS failure, a site that does not answer, an
+  intermittent same-NS-set miss, quota-limited reverse NS, or crt.sh returning
+  part of a large answer (much reduced by 1.9.24).
 - **Joint ventures.** Policy: a non-consolidated joint venture is *not* owned.
   But a JV site still using a certificate in the parent brand's own name can
   come out owned: nothing visible on the domain tells a JV from a subsidiary,
@@ -447,7 +477,7 @@ EOF
 
 ## 8. Open work
 
-1.9.23 is released. The NAICS expansion (below) is in progress.
+1.9.24 is released. The NAICS expansion (below) is in progress.
 
 ### NAICS expansion (started 2026-12-04)
 - **Method:** the maintainer asked for five more companies per NAICS sector,
@@ -467,35 +497,24 @@ EOF
   the next day. Re-runs use cached HackerTarget answers only (1.9.20), so new
   companies get the quota. The runners resume by themselves after a crash or
   reboot (each result is renamed into place only when complete).
-- **Where it stands at 1.9.23:** the original corpus (sectors 11–23 and part
-  of 31–33, 123 companies) plus the expansion's new companies through
-  construction and most of manufacturing (168 in the re-run corpus). The
-  1.9.18 to 1.9.23 re-runs lost
-  no owned domain to code: every owned→other change was real-world drift or a
-  source outage (crt.sh's database unreachable or its row limit, HackerTarget
-  quota, bot checks), each checked. Owned on the 123: 19,326 (1.9.17) →
-  19,407 → 19,513 → 19,635 → 21,659 → 21,698.
-- **1.9.22:** H1 (one nameserver's HackerTarget error no longer ends reverse
-  NS), N1 (the organization's name from SEC EDGAR when the seed names none:
-  one company went from about 0 to 54 owned, another from 1 to 8);
-  SecurityTrails and DomainTools sources (inert without keys).
-- **1.9.23:** R17 (a bot check's page is
-  never cached or read; a real copy from the last 7 days stands in; one in
-  sixteen cached pages was a check, 7 seeds lost their homepage evidence); S4
-  (an SEC-filed subsidiary whose SPF includes the organization's own: owned;
-  13 review rows measured, all real subsidiaries); H2 (the organization's own
-  DNS under a sibling domain named for its brand is not a shared service: six
-  seeds had their own nameservers' lists dropped).
-  P3 (a managed-DNS pool is recognized from 5% matches instead of 25%: the
-  share swung between 0% and 44% from run to run for one seed, whose review
-  list then filled with the provider's other customers; genuine portfolios with
-  a provider-default contact sit under 2%).
+- **Where it stands (2026-12-15):** agriculture, mining, utilities,
+  construction, manufacturing and wholesale are complete; retail is under way;
+  13 sectors remain. The re-run corpus has 183 companies. In the 1.9.18 to 1.9.24
+  re-runs every owned domain that dropped was traced to the domain itself, a
+  source outage or a row or quota limit, none to a new rule. Owned on the 123
+  companies of the 1.9.20 corpus: 19,326 (1.9.17) → 19,407 → 19,513 → 19,635 →
+  21,659 (1.9.21) → 21,698 → 21,663 (1.9.23; sites and certificates changed).
+  In the 1.9.24 re-run one loss came from a new rule (more certificate
+  names pushed one organization past the candidate cap); the cap was raised
+  before release. Owned on the 168 companies of the 1.9.23 re-run: 27,393 →
+  27,776.
+- **Control runs:** when a re-run loses domains and the cause is unclear, the
+  released version is run on the same companies the same day. Only domains it
+  still finds count against the new code.
 - **Candidates for the next batch** (not built):
   - **P2:** the brand's plural or singular as a .com.
   - **D2:** brand names from the 10-K text, checked as .com spellings
     (a home builder whose brands differ from its own name).
-  - **C3:** end a copyright holder after its legal form ("Zyntara Inc. is an
-    equal opportunity employer").
   - **Q1:** an owned domain redirects to a domain in review that already has
     strong control evidence and nothing against it: owned. Watch businesses
     that were sold.
@@ -516,10 +535,6 @@ EOF
     administrator is the organization's.
     The SOA primary gives it away: when it lies outside the NS set's domains,
     read the zone's own set. Cost 6 owned names in the 1.9.21 re-run.
-  - **T3:** a crt.sh database search that hits the 50,000-row limit returns an
-    arbitrary part (LIMIT without ORDER BY), so a large organization's names come
-    and go between runs. Merge the previous cached answer, or split the search.
-    11 of the first 87 companies in the 1.9.21 re-run hit the limit.
   - **T4:** a test domain pointed at 1.1.1.1 serves Cloudflare's certificate, so
     cloudflare-dns.com "shares its key" (review). Use a served key as a link
     only when that certificate covers the owned domain.
@@ -529,11 +544,6 @@ EOF
   - **O8:** `org-name` drops words like "International" before guessing, so a
     company called "<Brand> International" never gets brandinternational.com.
     Guess once with them too.
-  - **R17:** a bot check served with HTTP 200 ("One moment, please ... your
-    request is being verified") replaces the site's page and its evidence for
-    that run. The same for a 403 where a page was served days ago (a seed's homepage
-    lost its links this way). Recognize it and use the page from the last 7 days, as R14 does;
-    never try to get past it.
   - **R5b:** sibling nameserver hosts during a DNS migration, for reverse NS.
   - **R10:** a crt.sh query for expired certificates in the organization's
     name, where the web API's slice and the database's differ (crt.sh's
@@ -577,7 +587,9 @@ EOF
   curl can't write to hidden folders and breaks it; use the apt package.
 - **Driving a local session from the browser:** run
   `claude remote-control --name domainfinder` in the project folder with the
-  venv active. Keep that terminal open and the machine on.
+  venv active. Keep that terminal open and the machine on. Remote Control stops
+  a session after about an hour without activity, background tasks included, so
+  long runs belong in systemd user services, not in the session.
 - **Cloud sessions:** use them for code work and research only, never for runs
   that depend on certificates or WHOIS (section 4).
 

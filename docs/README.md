@@ -8,13 +8,17 @@ domainfinder example.com
 
 No public source lists everything a company owns, so the tool does not try to be complete. It aims for **precision**: a domain reaches the main list only when independent evidence ties it to the seed. A domain that only *looks* related goes to a separate **needs review** list (for example, a name match plus a parking page). It never reaches the main list.
 
-Current version: **1.7.4** (see [CHANGELOG.md](CHANGELOG.md)). Every run starts with a small framed banner naming the tool and its version, printed on stderr so `--json` output stays clean. When stderr isn't a terminal (logs, pipes, CI), the banner is the plain line `domainfinder 1.7.4`. `domainfinder --version` prints that line too.
+Every release is described in [CHANGELOG.md](CHANGELOG.md); `domainfinder --version` prints the installed version. Every run starts with a small framed banner naming the tool and its version, printed on stderr so `--json` output stays clean. When stderr isn't a terminal (logs, pipes, CI), the banner is one plain line, the same as `--version` prints.
 
-Free sources work out of the box. WhoisXML API's reverse WHOIS turns on with an API key (a free account includes 500 credits). SecurityTrails and DomainTools turn on with their API keys; without a key they send no request and change nothing.
+Free sources work out of the box, except SEC EDGAR, which asks every client to name a contact (`DOMAINFINDER_SEC_USER_AGENT`, see [Settings](#settings)). WhoisXML API's reverse WHOIS turns on with an API key (a free account includes 500 credits). SecurityTrails and DomainTools turn on with their API keys; without a key they send no request and change nothing.
 
 ## Validation
 
-The scoring has been checked against runs for organizations of different shapes: a large payroll and HR services company with several hundred domains, an e-signature software company, a payments processor built from many acquisitions, a device-management software company on mostly shared infrastructure, and a US university. Every domain on the main lists was researched independently (registration records, DNS, certificates, public corporate records). No false positives were found among domains with evidence of control. Look-alikes were rejected: an unrelated organization sharing the seed's brand under a ccTLD, parked look-alikes, and domains a former business unit took with it when it was spun off.
+The scoring is checked against real organizations from all 20 NAICS sectors: so far more than 180, of very different shape (conglomerates built from acquisitions, spin-offs, franchisors, professional networks, universities, US federal agencies). For each one, the domains it really owns are researched first (company sites, annual reports, press, DNS, certificates and registrations) and compared with the result.
+
+* **Precision:** the owned lists are read for false positives, the weakest evidence first, and what they show leads to general rules. The kinds that remain are under [Known limitations](#known-limitations).
+* **Recall:** most misses are domains nothing public ties to the organization yet, such as a recent acquisition on its own systems.
+* **No tuning to one organization.** A rule is released only after a full re-run over every organization tested before. Each owned domain that drops is traced; when the cause is unclear, the previous release is run on the same organizations the same day for comparison.
 
 ## Install
 
@@ -47,6 +51,8 @@ domainfinder example.com --import found.csv      # also verify domains found by 
 domainfinder example.com --attested owned.txt     # domains the organization states it owns
 domainfinder --list-sources                  # which sources are on, and why others are off
 ```
+
+`domainfinder --help` describes every option; [Settings](#settings) lists them next to the environment variables.
 
 ### Root-domain check
 
@@ -133,7 +139,7 @@ Some domains use non-Latin scripts: `example.信息` is a domain under `.信息`
 * CSV files are written as UTF-8 with a byte-order mark, so Excel displays `信息` correctly. The raw `fingerprint` objects in JSON keep the ASCII form, since they record DNS data as DNS returned it.
 * Unicode input works too: `domainfinder example.信息` or `--candidate example.信息`.
 
-Other options: `--all-tlds` (sweep every TLD, not just the common ones), `--brand` (extra brand labels for the ccTLD sweep), `--sources` / `--skip` (pick sources), `--max-candidates` (default 3000), `--concurrency`, `--dns auto|system|doh`, `--no-tls`, `--no-whois`, `--no-crtsh-db`, `--no-csp`, `--no-cache`, `--cache-ttl HOURS`, `--high-threshold`, `--review-threshold`, `--no-hackertarget`, `--debug`.
+Other options: `--all-tlds` (sweep every TLD, not just the common ones), `--brand` (extra brand labels for the ccTLD sweep), `--sources` / `--skip` (pick sources), `--max-candidates` (default 5000), `--concurrency`, `--dns auto|system|doh`, `--no-tls`, `--no-whois`, `--no-crtsh-db`, `--no-csp`, `--no-cache`, `--cache-ttl HOURS`, `--high-threshold`, `--review-threshold`, `--no-hackertarget`, `--debug`.
 
 Output has three sections:
 
@@ -176,7 +182,7 @@ DNS uses the system resolver. If the system resolver does not answer, it switche
 
 Every crt.sh search (`crtsh-org`, `crtsh-san`, `acq-ct`, and the seed's organization name) goes first to crt.sh's public, read-only PostgreSQL database (`guest@crt.sh:5432`, database `certwatch`), using the same SQL crt.sh's own search runs. If that fails for any reason, the same search goes to crt.sh's web API.
 
-* **Why:** the web API stops every search at 10,000 rows and its front end is often overloaded (404/502/504). The database fetches only the columns needed and allows up to 50,000 rows per search (`DOMAINFINDER_CRTSH_DB_LIMIT`). Each database search may take up to 300 seconds (`DOMAINFINDER_CRTSH_DB_TIMEOUT`); a large organization's full certificate history needs minutes.
+* **Why:** the web API stops every search at 10,000 rows and its front end is often overloaded (404/502/504). The database fetches only the columns needed and allows up to 50,000 rows per search; past that limit crt.sh returns an arbitrary part, so the latest earlier certificate per organization and name is added from the cache; a name with "and" is searched with "&", which finds both spellings (`DOMAINFINDER_CRTSH_DB_LIMIT`). Each database search may take up to 300 seconds (`DOMAINFINDER_CRTSH_DB_TIMEOUT`); a large organization's full certificate history needs minutes.
 * **Falling back:** if the first connection is refused or blocked (many networks block outbound port 5432), the database is off for the rest of the run (about 10 seconds lost at most). After that, a failed query or reconnect falls back for that search only; three failures in a row turn the database off. crt.sh's pooler works statement by statement (no transactions, no session settings), so the time limit is enforced by the tool: a query that runs too long is cancelled and the connection kept. IPv4 addresses are tried before IPv6. crt.sh's connection pooler closes idle connections, so a connection unused for 30 seconds is replaced, and a query whose connection was closed under it is retried once on a new one. A missing `psycopg` driver also means web API only.
 * **What you see:** with `-v`, a note says how many searches the database answered, lists the searches that failed and why, and says why the database was turned off, if it was. `crtsh-org`'s truncation note names the limit that applied.
 * **Turning it off:** `--no-crtsh-db` or `DOMAINFINDER_CRTSH_DB=0`.
@@ -299,6 +305,59 @@ Guards that keep false positives out:
 * **Holding pages.** Brand-protection registrars park unused client domains (MarkMonitor: `15.197.70.98`, `ns*.markmonitor.com`). The same registrars also run live DNS for their clients' active domains on those nameservers, so a domain counts as held only on a holding-page address, or on holding nameservers with nothing published (no website, no mail). A domain in use on the managed DNS of the seed's own brand-protection registrar gets medium evidence instead (25): that DNS serves only the registrar's corporate clients; with a redirect to the seed it is owned. Since 1.3.0 a held domain is owned only with control evidence (for example a contact email at the seed's domain or a current certificate in its name); when the registrar and registrant region match the seed's *and* the brand is in the name or CT logs show past certificates issued to the seed's organization, it scores just under the threshold (69) in *needs review*. A held domain with only the registrar and region in common goes to *needs review*, as does a brand-named one at the same registrar but in another region. Where the registry publishes no registration data (many ccTLDs), a domain parked on the holding infrastructure of the seed's own brand-protection registrar counts as at that registrar (`data/holding_pages.txt` names the registrar of each holding address and nameserver domain): with a redirect to the seed it is owned, without one it needs review.
 * **Second pass.** After the first round, scoring repeats with the newly verified domains, so "redirects to acquired-example.com" counts once acquired-example.com itself is verified.
 
+## Settings
+
+Every setting is optional. Set it in the environment or in `.env` (copy `.env.example`); a command-line option wins over both.
+
+| Variable | Default | Option | Meaning |
+|---|---|---|---|
+| `DOMAINFINDER_HIGH_THRESHOLD` | 70 | `--high-threshold` | Score needed for the main list |
+| `DOMAINFINDER_REVIEW_THRESHOLD` | 40 | `--review-threshold` | Score needed for *needs review* |
+| `DOMAINFINDER_CONCURRENCY` | 12 | `--concurrency` | Candidates fingerprinted in parallel |
+| `DOMAINFINDER_DNS_MODE` | `auto` | `--dns` | `auto` (system resolver, DNS-over-HTTPS when it does not answer), `system` or `doh` |
+| `DOMAINFINDER_IDN` | `unicode` | `--idn` | How internationalized names are written: `unicode` or `punycode` |
+| `DOMAINFINDER_ALL_TLDS` | 0 | `--all-tlds` | Sweep the brand label over every TLD in IANA's list instead of the common ones |
+| `DOMAINFINDER_CSP` | 1 | `--no-csp` | Second pass over domains named in the Content-Security-Policy of owned and review domains |
+| `DOMAINFINDER_WHOIS` | 1 | `--no-whois` | WHOIS over port 43 (`.edu`, and where a registrar's RDAP refuses) |
+| `DOMAINFINDER_GLEIF` | 1 | `--no-gleif` | The organization's legal entity, subsidiaries and parent from GLEIF |
+| `DOMAINFINDER_WIKIDATA` | 1 | `--skip wikidata` | Subsidiaries' websites from Wikidata |
+| `DOMAINFINDER_CONTACT` | none | | Contact details added to the User-Agent for Wikidata only |
+| `DOMAINFINDER_ACQUISITIONS` | 1 | `--skip acq-ct` | Certificate search for acquired companies' names learned from owned domains |
+| `DOMAINFINDER_SEC_USER_AGENT` | none | | Name and contact address SEC EDGAR asks for. Without it, the `edgar` source and the organization's name from SEC filings are off |
+| `DOMAINFINDER_HACKERTARGET` | 1 | `--no-hackertarget` | HackerTarget's free reverse NS and reverse IP (small daily quota) |
+| `DOMAINFINDER_HACKERTARGET_CACHE_ONLY` | 0 | | Answer HackerTarget lookups from the cache only, see [Cache](#cache) |
+| `DOMAINFINDER_SHARED_NS_THRESHOLD` | 5000 | | With a paid reverse-NS source: a nameserver host serving more domains than this is shared |
+| `DOMAINFINDER_CRTSH_DB` | 1 | `--no-crtsh-db` | Ask crt.sh's public database before its web API |
+| `DOMAINFINDER_CRTSH_DB_LIMIT` | 50000 | | Rows per database search (at least 1,000) |
+| `DOMAINFINDER_CRTSH_DB_TIMEOUT` | 300 | | Seconds per database search (at least 30) |
+| `DOMAINFINDER_CACHE_DIR` | current directory | | Where the cache file is kept |
+| `DOMAINFINDER_CACHE_TTL_HOURS` | 720 | `--cache-ttl` | How long cached answers are reused, in hours |
+| `DOMAINFINDER_CACHE_MAX_STALE_DAYS` | 30 | | How long expired answers are kept for when a fresh lookup fails |
+| `VIEWDNS_API_KEY` | none | | ViewDNS reverse NS and reverse MX (free key) |
+| `WHOISXML_API_KEY` | none | | WhoisXML reverse WHOIS |
+| `DOMAINFINDER_WHOISXML_SEARCH` | `both` | `--whoisxml-search` | `current`, `historic` or `both` |
+| `DOMAINFINDER_WHOISXML_MAX_PAGES` | 1 | | Pages of 10,000 domains a search may buy (1 credit each) |
+| `SECURITYTRAILS_API_KEY` | none | | SecurityTrails |
+| `DOMAINTOOLS_API_KEY`, `DOMAINTOOLS_API_USERNAME` | none | | DomainTools; with the user name, requests are signed |
+
+Options without a variable:
+
+| Option | Meaning |
+|---|---|
+| `-o`, `--output FILE` | Also write the results to a `.csv` or `.json` file |
+| `--json` | JSON on stdout instead of a table |
+| `--min-score N` | List only owned domains at or above this score |
+| `--no-review`, `--include-review` | Hide or show the *needs review* section (shown by default) |
+| `-v`, `--verbose` | Also show rejected domains, sources and notes |
+| `--org NAME`, `--brand LABEL` | The organization's legal name; an extra brand label for the TLD sweeps (both repeatable) |
+| `--candidate DOMAIN`, `--import FILE` | Verify these domains too ([Importing candidate domains](#importing-candidate-domains)) |
+| `--attested FILE`, `--attested-domain DOMAIN` | Domains the organization states it owns ([Attested domains](#attested-domains)) |
+| `--sources LIST`, `--skip LIST`, `--list-sources` | Use only these sources, leave these out, or list them |
+| `--max-candidates N` | Verify at most this many candidates (default 5000) |
+| `--no-tls` | Skip live certificate checks |
+| `--no-cache` | Neither read nor write the cache |
+| `--debug`, `--version`, `--help` | Debug logging; the version; all options |
+
 ## Adding paid keys
 
 Put the keys in `.env` (or the environment):
@@ -401,7 +460,8 @@ These two are deliberate. The main list is consumed automatically, so it uses on
 * **crt.sh is slow and flaky.** Its web API answers large queries with 502s and caps a result set at 10,000 rows. The tool queries crt.sh's public database first (50,000 rows per search) and falls back to the web API; web queries are retried, everything is cached, and failures show up under `-v` notes. Networks that block outbound port 5432 get the web API only.
 * **Live TLS evidence needs a direct connection.** Behind a TLS-intercepting proxy, the certificate the tool sees is the proxy's. The tool notices (no CT timestamps) and skips live-certificate comparisons, saying so in the notes. The CT-log evidence (`crtsh-org`) still works.
 * **Provider seeds (clouds, CDNs, DNS and mail services).** Their own service domains are found when the seed's own records name them (its NS, MX, SPF, CSP or certificate) or when they carry the provider's name; a service domain named by neither (a short product brand, say) is found only with `--candidate`. A provider's registry or NIC page whose only links to the seed are the provider's network and a redirect is rejected, like a customer's site. Reverse NS and reverse IP stay off on the provider's shared infrastructure, because they would return its customers.
-* **Bot protection** on some sites answers the homepage fetch with 403. The redirect chain up to that point is still used.
+* **Bot protection.** Some sites answer the homepage fetch with a bot check. The tool never tries to get past it: it uses its own copy of the page from the last 7 days if it has one, and otherwise goes without the page (its links, copyright notice and tags). The redirect chain up to that point still counts, and the `-v` notes say how many pages a bot check answered.
+* **Organizations that publish no name.** With a private registration, a certificate that names nobody and a homepage the tool cannot read, the organization's name is unknown, and most sources search by it. SEC EDGAR names a US-listed company whose name or ticker is the domain's label; otherwise pass `--org`.
 * **Sites behind shared hosting and bot protection.** University athletics and campaign sites often run on shared hosts behind a bot-blocking firewall, with privacy-protected registrations. The tool then sees no shared infrastructure; when the seed's homepage links to such a domain and the name carries the brand, it lands in *needs review*.
 * **"Operated by" is not "owned by."** A current certificate with the seed's `O=` can mean a site the seed hosts for a client (a payroll company running benefits portals for its customers, a banking processor hosting credit unions' websites). When the seed's certificate is the only evidence of control, nothing ties the domain's DNS, network, inbound mail, verification tokens or registration to the seed, and the published registration is at a different registrar (one brand-protection provider's regional entities, such as CSC's Australian and Canadian companies, count as one registrar: `registrar_families.txt`), the domain stops at *needs review* (`operated_for_client`). A domain the seed registered itself (registrant, contact email or registrar and region match) stays on the main list: the seed controls it. Brand-named domains are exempt.
 
