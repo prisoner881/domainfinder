@@ -1,6 +1,6 @@
 # domainfinder: project handoff
 
-As of 2026-12-15 (release 1.9.24). This document is for whoever picks up
+As of 2026-12-16 (release 1.9.25). This document is for whoever picks up
 development next: a new Claude Code session, a cloud session or a person. Read
 it once in full, then use it as a reference alongside [README.md](README.md)
 (behavior) and [CHANGELOG.md](CHANGELOG.md) (every change).
@@ -18,7 +18,7 @@ repository on the maintainer's machine.
 |---|---|
 | What | **domainfinder**: a Python CLI. Give it one root domain, and it lists the other domains the same organization owns or operates, each with a score and its evidence. |
 | Repository | `prisoner881/domainfinder`, public, MIT license. Changes go straight to `main`. |
-| Released version | 1.9.24 |
+| Released version | 1.9.25 |
 | Language / deps | Python ≥ 3.11: httpx, dnspython, tldextract, cryptography, rich, python-dotenv, idna, psycopg (crt.sh's public database). Dev: pytest, respx. |
 | Size | About 9,300 lines in `src/`; more than 500 offline tests |
 | Current activity | The NAICS expansion: 15 more companies in each of the 20 sectors, each audited against researched ground truth; every proposed rule is re-run over all prior companies before release (section 8). The first validation run (~100 companies) is complete (section 7). |
@@ -75,7 +75,7 @@ repository on the maintainer's machine.
   status, this file's prose) is read before each release.
 - **Every code change** updates `docs/CHANGELOG.md` and the README where
   behavior changes, and adds tests in `tests/test_v<version>.py`
-  (`test_v1923.py` for 1.9.23, `test_v1924.py` for 1.9.24).
+  (`test_v1924.py` for 1.9.24; `test_source_proxy.py` for 1.9.25).
 - **No real company names in the repository** (docs, code, tests, commit
   messages). Use the fictional "Zyntara Data Processing, Inc." / `zdp.com`
   and generic descriptions ("a payments processor"). The maintainer's commit
@@ -412,6 +412,11 @@ EOF
   holder ends at its legal form), `--max-candidates` 5000 (the largest
   organization found 3,900 candidates; a fair share per source was tried and
   lost more). Docs checked by `tests/test_docs.py`.
+- **1.9.25:** source lookups (RDAP, WHOIS, crt.sh's web API, SEC, Wikidata,
+  GLEIF, HackerTarget, DNS) can go through a shared source cache
+  (sourcecache, `source_proxy.py`), off unless its three settings are set.
+  Websites, TLS checks, a domain's own nameservers and crt.sh's database stay
+  direct. A run stops at the start if the cache does not answer.
 
 ---
 
@@ -478,7 +483,7 @@ EOF
 
 ## 8. Open work
 
-1.9.24 is released. The NAICS expansion (below) is in progress.
+1.9.25 is released. The NAICS expansion (below) is in progress.
 
 ### NAICS expansion (started 2026-12-04)
 - **Method:** the maintainer asked for five more companies per NAICS sector,
@@ -497,8 +502,11 @@ EOF
   company hits the quota (its result is set aside and run again) and resumes
   the next day. Re-runs use cached HackerTarget answers only (1.9.20), so new
   companies get the quota. The runners resume by themselves after a crash or
-  reboot (each result is renamed into place only when complete).
-- **Where it stands (2026-12-15):** agriculture, mining, utilities,
+  reboot (each result is renamed into place only when complete). From 1.9.25
+  the maintainer's runs go through the shared source cache, which spreads
+  HackerTarget and the other keyless sources over many addresses (with the
+  sources' permission), so the daily pause rarely applies.
+- **Where it stands (2026-12-16):** agriculture, mining, utilities,
   construction, manufacturing and wholesale are complete; retail is under way;
   13 sectors remain. The re-run corpus has 183 companies. In the 1.9.18 to 1.9.24
   re-runs every owned domain that dropped was traced to the domain itself, a

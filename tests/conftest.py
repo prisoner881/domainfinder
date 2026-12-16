@@ -13,6 +13,10 @@ def no_network(monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", guard)
     monkeypatch.setattr(socket, "create_connection", guard)
     monkeypatch.setattr(socket, "getaddrinfo", guard)
+    # A .env above the checkout (load_dotenv searches upward) must not route
+    # the tests through a source cache: an empty value wins over the file's.
+    for name in ("DOMAINFINDER_SOURCE_PROXY", "DOMAINFINDER_SOURCE_CA", "DOMAINFINDER_DNS_SERVER"):
+        monkeypatch.setenv(name, "")
 
     # psycopg's binary driver connects from C, past the socket guard above.
     async def no_db(self):

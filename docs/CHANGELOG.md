@@ -5,7 +5,13 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
-## Unreleased
+## 1.9.25 — 2026-12-16
+
+Checked on four organizations run through the cache and directly at the same
+time, each with an empty cache: one identical, the others differed only where
+crt.sh's database (always asked directly) answered one run and not the other.
+Earlier checks on three more: the same verdicts, except where the cache got
+registration data that direct lookups lost to rate limits.
 
 ### Added
 - **Source lookups through a shared cache** (sourcecache), off unless set:
@@ -18,6 +24,8 @@ features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
   later is a failed lookup like any other, never a reason to go around it.
 
 ### Fixed
+- The tests no longer read a `.env` above the checkout (`load_dotenv` searches
+  upward), which sent the command-line tests to a source cache.
 - For a TLD without a WHOIS server, the next line of IANA's answer ("status:")
   was taken for the server's name, and asked.
 
