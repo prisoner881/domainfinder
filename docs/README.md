@@ -342,6 +342,9 @@ Every setting is optional. Set it in the environment or in `.env` (copy `.env.ex
 | `DOMAINFINDER_CRTSH_DB` | 1 | `--no-crtsh-db` | Ask crt.sh's public database before its web API |
 | `DOMAINFINDER_CRTSH_DB_LIMIT` | 50000 | | Rows per database search (at least 1,000) |
 | `DOMAINFINDER_CRTSH_DB_TIMEOUT` | 300 | | Seconds per database search (at least 30) |
+| `DOMAINFINDER_SOURCE_PROXY` | (none) | | A shared cache for source lookups (sourcecache), e.g. `http://127.0.0.1:3128`; websites never go through it |
+| `DOMAINFINDER_SOURCE_CA` | (none) | | The shared cache's CA certificate |
+| `DOMAINFINDER_DNS_SERVER` | (none) | | Resolver to ask instead of the system's (IP or IP:port), e.g. the shared cache's DNS listener |
 | `DOMAINFINDER_CACHE_DIR` | current directory | | Where the cache file is kept |
 | `DOMAINFINDER_CACHE_TTL_HOURS` | 720 | `--cache-ttl` | How long cached answers are reused, in hours |
 | `DOMAINFINDER_CACHE_MAX_STALE_DAYS` | 30 | | How long expired answers are kept for when a fresh lookup fails |
