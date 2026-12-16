@@ -216,3 +216,20 @@ async def test_questions_for_a_nameserver_go_through_the_cache_and_need_its_echo
     echo["on"] = False
     with pytest.raises(dns.exception.DNSException):  # not sourcecache: its answer is not taken
         await resolver._ask_server(dns.message.make_query("zdp.com", "NS"), "192.0.2.53")
+
+
+async def test_cache_only_hosts_are_answered_from_the_shared_cache_only():
+    """A re-run's HackerTarget (cache only) without a cache of our own: the shared cache, only-if-cached."""
+    def answer(request):
+        assert request.headers.get("cache-control") == "only-if-cached"
+        if "kept" in str(request.url):
+            return httpx.Response(200, text="a.example,192.0.2.1", headers={"X-Source-Cache": "STALE; source=ht"})
+        return httpx.Response(504, text="not in the cache", headers={"X-Source-Cache": "NOT-CACHED"})
+
+    http, seen = wired(answer)
+    http.cache_only = ("https://api.hackertarget.com/",)
+    r = await http.get("https://api.hackertarget.com/hostsearch/?q=kept.example")
+    assert r.ok and "192.0.2.1" in r.text
+    r = await http.get("https://api.hackertarget.com/hostsearch/?q=new.example")
+    assert r.status == 0 and r.error == "cache only"
+    assert [s[0] for s in seen] == ["cache", "cache"]

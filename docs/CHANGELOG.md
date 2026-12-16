@@ -21,6 +21,9 @@ features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
   authoritative?) and its registry's (the delegation) go through sourcecache's DNS listener (0.14.0),
   which asks the server itself and keeps its reply; a reply without sourcecache's echoed option is
   not taken.
+- A re-run's cache-only sources (HackerTarget) are answered by the shared cache with
+  `Cache-Control: only-if-cached` (sourcecache 0.15.0) when domainfinder's own cache has no answer
+  (as with `--no-cache`): its stored answer, never a request that spends the quota.
 
 ## 1.9.25 — 2026-12-16
 
