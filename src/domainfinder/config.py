@@ -65,6 +65,7 @@ class Settings:
     crtsh_db_timeout: float = 300.0  # seconds per database search (large organizations need minutes)
     source_proxy: str = ""  # a shared cache for source lookups (source_proxy.py); websites never go there
     source_ca: str = ""  # its CA certificate
+    web_proxy: str = ""  # the shared cache's web port, for the candidates' web pages (source_proxy.py)
     dns_server: str = ""  # resolver to ask instead of the system's: IP or IP:port
     idn: str = "unicode"  # how internationalized names are written out: unicode | punycode
 
@@ -109,6 +110,7 @@ class Settings:
             whoisxml_max_pages=_int("DOMAINFINDER_WHOISXML_MAX_PAGES", 1),
             source_proxy=_env("DOMAINFINDER_SOURCE_PROXY"),
             source_ca=_env("DOMAINFINDER_SOURCE_CA"),
+            web_proxy=_env("DOMAINFINDER_WEB_PROXY"),
             dns_server=_env("DOMAINFINDER_DNS_SERVER"),
             idn="punycode" if _env("DOMAINFINDER_IDN").lower() == "punycode" else "unicode",
         )

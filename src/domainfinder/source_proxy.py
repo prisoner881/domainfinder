@@ -2,13 +2,21 @@
 
 sourcecache answers requests to public databases (RDAP, WHOIS, crt.sh, SEC, Wikidata, GLEIF,
 HackerTarget, DNS over HTTPS) from its own cache and spreads the rest over several addresses.
-It serves sources only. The candidates' own websites, their TLS certificates and the questions
-put to their nameservers are never sent to it: those always go out directly.
+Its proxy port serves sources only. Its web port fetches and caches the candidates' web pages
+too, when DOMAINFINDER_WEB_PROXY is set. The candidates' TLS certificates and the questions put
+to their nameservers always go out directly.
 
-Three settings, each optional:
+With the proxy set, crt.sh's database searches go through it too (sourcecache runs them with
+domainfinder's row limit) instead of a connection of domainfinder's own to port 5432.
+
+Four settings, each optional:
   DOMAINFINDER_SOURCE_PROXY   its proxy, e.g. http://127.0.0.1:3128
-  DOMAINFINDER_SOURCE_CA      its CA certificate (needed with the proxy: it reads HTTPS requests)
+  DOMAINFINDER_SOURCE_CA      its CA certificate (needed with either port: it reads HTTPS requests)
+  DOMAINFINDER_WEB_PROXY      its web port, e.g. http://127.0.0.1:3129
   DOMAINFINDER_DNS_SERVER     the resolver to ask instead of the system's, e.g. its DNS listener
+
+With all four set, the run needs no cache of its own (--no-cache): sourcecache keeps every
+answer, and gives an expired one when a fresh lookup fails.
 """
 
 from __future__ import annotations
@@ -87,6 +95,16 @@ async def problem(settings) -> str:
             writer.close()
         except (OSError, TimeoutError) as e:
             return f"the source cache at {settings.source_proxy} does not answer ({type(e).__name__})"
+    if getattr(settings, "web_proxy", ""):
+        try:
+            host, port = host_port(settings.web_proxy)
+        except ValueError as e:
+            return f"DOMAINFINDER_WEB_PROXY: {e}"
+        try:
+            _, writer = await asyncio.wait_for(asyncio.open_connection(host, port), 5)
+            writer.close()
+        except (OSError, TimeoutError) as e:
+            return f"the source cache's web port at {settings.web_proxy} does not answer ({type(e).__name__})"
     if settings.dns_server:
         import dns.asyncquery
         import dns.exception

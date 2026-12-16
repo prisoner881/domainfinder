@@ -11,6 +11,8 @@ from datetime import datetime, timedelta, timezone
 
 from ..domains import label, registrable
 from ..http import Http, json_answer
+from ..source_proxy import CURRENT as SOURCE_PROXY
+from .crtsh_db import describe
 from ..models import Candidate
 from ..orgnames import org_fits_brand, same_org
 from .base import CtOrgHit, Source, SourceContext, make_candidates
@@ -78,6 +80,8 @@ async def crtsh_json(http: Http, params: dict[str, str], timeout: float) -> CtRo
     from .crtsh_db import CURRENT
 
     db = CURRENT.get()
+    if db is not None and SOURCE_PROXY.get():
+        return await _crtsh_via_source_cache(http, params, db)
     if db is not None and not db.disabled_reason:
         key = f"CTDB {db.limit} " + json.dumps(params, sort_keys=True)
         cached = http.cache.get(key, CT_TTL)
@@ -102,6 +106,26 @@ async def crtsh_json(http: Http, params: dict[str, str], timeout: float) -> CtRo
             ids = {r.get("id") for r in stale[0]}
             return CtRows([*stale[0], *(r for r in web or () if r.get("id") not in ids)], "database", db.limit)
     return web
+
+
+async def _crtsh_via_source_cache(http: Http, params: dict[str, str], db) -> CtRows | None:
+    """The database search through the shared cache, which runs it with our row limit (its ``limit``
+    extension), keeps the answer, merges earlier cut-off answers and stands in with an earlier one
+    when the database fails; the web API's answer (``X-Crtsh-Route: web``) is cut off at 10,000."""
+    r = await http.get(CRTSH, params={**params, "output": "json", "limit": str(db.limit)},
+                       timeout=(db.search_timeout or 300) + 60, retries=1, store=False, valid=json_answer)
+    if not r.ok or not json_answer(r):
+        log.info("crt.sh %s through the source cache: %s", describe(params), r.status or r.error)
+        return None
+    try:
+        rows = json.loads(r.text)
+    except ValueError:
+        return None
+    route = r.headers.get("x-crtsh-route", "database")
+    db.via_cache[route] += 1
+    if route == "web":
+        return CtRows(rows, "web", WEB_CAP)
+    return CtRows(rows, "database", db.limit)
 
 
 async def _crtsh_web(http: Http, params: dict[str, str], timeout: float) -> list[dict] | None:
@@ -283,7 +307,7 @@ async def seed_org_from_ct(http: Http, seed: str, timeout: float = 120.0, max_ce
         from cryptography.x509.oid import NameOID
 
         cert = None
-        if db is not None and not db.disabled_reason:
+        if db is not None and not db.disabled_reason and not SOURCE_PROXY.get():  # the cache asks the database
             der = await db.certificate_der(int(cid))
             if der:
                 try:

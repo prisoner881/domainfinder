@@ -194,7 +194,7 @@ async def run(
     cache = Cache(settings.cache_dir / CACHE_FILE, settings.cache_ttl_hours * 3600, enabled=settings.use_cache,
                   max_stale=max(0, settings.cache_max_stale_days) * 86400)
     http = Http(cache=cache, timeout=settings.http_timeout, source_proxy=settings.source_proxy,
-                source_ca=settings.source_ca)
+                source_ca=settings.source_ca, web_proxy=settings.web_proxy)
     if settings.hackertarget_cache_only:
         http.cache_only = ("https://api.hackertarget.com/",)
     resolver = Resolver(http, cache=cache, mode=settings.dns_mode, server=settings.dns_server)
@@ -670,8 +670,12 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
                             if collectors.http.direct_hosts else ""))
     from .sources.crtsh_db import CURRENT
 
+    if collectors.http.web_proxied:
+        n = collectors.http.web_cache
+        ctx.notes.append(f"web pages through the source cache: {sum(n.values())} requests, {n['HIT']} answered "
+                         f"from it, {n['STALE']} with a recent copy, {n['ERROR']} unreachable")
     db = CURRENT.get()
-    if db is not None and (db.queries or db.fallbacks or db.disabled_reason):
+    if db is not None and (db.queries or db.fallbacks or db.disabled_reason or db.via_cache):
         ctx.notes.append(db.summary())
     return RunReport(
         seed=seed, seed_fingerprint=seed_fp, org_names=org_names, brand_labels=brand_labels,
