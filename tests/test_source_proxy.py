@@ -185,3 +185,34 @@ async def test_crtsh_database_searches_go_through_the_cache_with_our_row_limit()
     assert asked[0]["limit"] == "50000" and asked[0]["O"] == "Acme Corp" and asked[0]["output"] == "json"
     assert db.queries == 0 and db.via_cache == {"database": 1}  # no connection of our own to port 5432
     assert "through the source cache: 1 database" in db.summary()
+
+
+async def test_questions_for_a_nameserver_go_through_the_cache_and_need_its_echo(monkeypatch):
+    import dns.asyncquery
+    import dns.edns
+    import dns.exception
+    import dns.flags
+    import dns.message
+    import dns.rrset
+
+    from domainfinder.dns import NAMESERVER_OPTION
+
+    sent = []
+    echo = {"on": True}
+
+    async def fake(q, where, port=53, timeout=None, **kw):
+        sent.append((where, port, [o for o in q.options if o.otype == NAMESERVER_OPTION]))
+        r = dns.message.make_response(q)
+        r.flags |= dns.flags.AA
+        r.answer.append(dns.rrset.from_text(q.question[0].name, 300, "IN", "NS", "ns1.zdp.com."))
+        r.use_edns(0, 0, 1232, options=[o for o in q.options if o.otype == NAMESERVER_OPTION] if echo["on"] else [])
+        return r, False
+
+    monkeypatch.setattr(dns.asyncquery, "udp_with_fallback", fake)
+    resolver = Resolver(Http(cache=Cache.memory()), cache=Cache.memory(), nameserver_proxy="127.0.0.2")
+    resp = await resolver._ask_server(dns.message.make_query("zdp.com", "NS"), "192.0.2.53")
+    assert resp.answer and sent[0][:2] == ("127.0.0.2", 53)
+    assert sent[0][2][0].data == b"\x00\x35" + bytes([192, 0, 2, 53])  # port 53, the nameserver's address
+    echo["on"] = False
+    with pytest.raises(dns.exception.DNSException):  # not sourcecache: its answer is not taken
+        await resolver._ask_server(dns.message.make_query("zdp.com", "NS"), "192.0.2.53")

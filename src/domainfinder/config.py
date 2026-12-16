@@ -67,6 +67,7 @@ class Settings:
     source_ca: str = ""  # its CA certificate
     web_proxy: str = ""  # the shared cache's web port, for the candidates' web pages (source_proxy.py)
     dns_server: str = ""  # resolver to ask instead of the system's: IP or IP:port
+    nameserver_proxy: str = ""  # the shared cache's DNS listener, for questions to particular nameservers
     idn: str = "unicode"  # how internationalized names are written out: unicode | punycode
 
     @classmethod
@@ -112,5 +113,6 @@ class Settings:
             source_ca=_env("DOMAINFINDER_SOURCE_CA"),
             web_proxy=_env("DOMAINFINDER_WEB_PROXY"),
             dns_server=_env("DOMAINFINDER_DNS_SERVER"),
+            nameserver_proxy=_env("DOMAINFINDER_NAMESERVER_PROXY"),
             idn="punycode" if _env("DOMAINFINDER_IDN").lower() == "punycode" else "unicode",
         )

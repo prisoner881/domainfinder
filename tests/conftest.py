@@ -16,7 +16,7 @@ def no_network(monkeypatch):
     # A .env above the checkout (load_dotenv searches upward) must not route
     # the tests through a source cache: an empty value wins over the file's.
     for name in ("DOMAINFINDER_SOURCE_PROXY", "DOMAINFINDER_SOURCE_CA", "DOMAINFINDER_WEB_PROXY",
-                 "DOMAINFINDER_DNS_SERVER"):
+                 "DOMAINFINDER_DNS_SERVER", "DOMAINFINDER_NAMESERVER_PROXY"):
         monkeypatch.setenv(name, "")
 
     # psycopg's binary driver connects from C, past the socket guard above.
