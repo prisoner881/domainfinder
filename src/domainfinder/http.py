@@ -342,6 +342,13 @@ class Http:
             cached = self.cache.get(key, 0)
             if cached is not None:
                 return Response.from_cache(cached)
+            if self._source is not None and url_host(url) not in self.direct_hosts:
+                # the shared cache keeps the answers now: its stored answer (any age it still keeps), never asked
+                r = await self._request(url, params=params, headers={**(headers or {}),
+                                                                     "Cache-Control": "only-if-cached"},
+                                        timeout=timeout, retries=0)
+                if r.status and r.status != 504:
+                    return r
             return Response(status=0, url=url, text="cache only: no cached answer", error="cache only")
         if store:
             cached = self.cache.get(key, ttl)
