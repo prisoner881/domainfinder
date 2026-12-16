@@ -157,7 +157,7 @@ class _HostGate:
         self.sem.release()
 
 
-KEEP_HEADERS = ("content-type", "location", "content-security-policy", "retry-after", "server")
+KEEP_HEADERS = ("content-type", "location", "content-security-policy", "retry-after", "server", "x-crtsh-route")
 
 
 class Http:
@@ -170,6 +170,7 @@ class Http:
         client: httpx.AsyncClient | None = None,
         source_proxy: str = "",
         source_ca: str = "",
+        web_proxy: str = "",
     ):
         self.cache = cache or Cache.memory()
         self.timeout = timeout
@@ -205,6 +206,19 @@ class Http:
                 limits=httpx.Limits(max_connections=64, max_keepalive_connections=32),
                 proxy=source_proxy, verify=ssl_context(source_ca), **{**common, "trust_env": False},
             )
+        # Optional: the web pages through the shared cache's web port, which keeps them (and stands in
+        # with a recent copy for a bot check or a site that does not answer): no page cache here then.
+        self.web_proxied = bool(web_proxy) and client is None
+        if self.web_proxied:
+            from .source_proxy import ssl_context
+
+            self._web = httpx.AsyncClient(
+                # the cache tries a dead site from two addresses (6 s each) and waits 20 s for an answer
+                timeout=httpx.Timeout(45.0, connect=10.0, pool=60.0),
+                limits=httpx.Limits(max_connections=128, max_keepalive_connections=16),
+                proxy=web_proxy, verify=ssl_context(source_ca), **{**common, "trust_env": False},
+            )
+        self.web_cache: Counter[str] = Counter()  # the web port's answers: HIT, MISS, STALE, ERROR
         self.direct_hosts: set[str] = set()  # API hosts the source cache does not serve (keyed providers, ...)
         self.source_cache: Counter[str] = Counter()  # its answers: HIT, MISS, SHARED, BYPASS
         self._gates: dict[str, _HostGate] = {}
@@ -274,6 +288,11 @@ class Http:
                     last = Response(status=resp.status_code, url=str(resp.url), text=text, headers=hdrs)
                     if proxied:
                         self.source_cache[resp.headers.get("x-source-cache", "none").split(";")[0]] += 1
+                    if web and self.web_proxied:
+                        state = resp.headers.get("x-source-cache", "none").split(";")[0]
+                        self.web_cache[state] += 1
+                        if state == "ERROR":  # the cache could not reach the site: no answer, not the site's own
+                            return Response(status=0, url=url, error=f"via the source cache: {text.strip()}"[:300])
                     if resp.status_code not in RETRY_STATUSES:
                         return last
                     delay = _parse_retry_after(resp.headers.get("retry-after"))
@@ -436,7 +455,7 @@ class Http:
         `seen` receives each hop as it is answered, so a caller that stops
         waiting still has the redirects that did come back."""
         key = f"PAGE {url}"
-        cached = self.cache.get(key, ttl)
+        cached = None if self.web_proxied else self.cache.get(key, ttl)
         if cached is not None and not bot_check(Response.from_cache(cached["resp"])):
             # (a bot check cached by an earlier version is asked again)
             hops = [Hop(**h) for h in cached["hops"]]
@@ -462,9 +481,13 @@ class Http:
             # try to get past the check, and never cache the check itself
             # (it would replace that copy).
             self.bot_checks[url_host(url) or url] += 1
+            if self.web_proxied:  # the cache already gave its recent copy if it had one
+                return hops, resp
             recent = self.recent_page(url)
             if recent is not None:
                 return recent
+            return hops, resp
+        if self.web_proxied:  # kept by the cache, which also stands in for a site that does not answer
             return hops, resp
         if resp.status:
             self.cache.set(key, {"hops": [h.__dict__ for h in hops], "resp": resp.to_cache()})

@@ -138,3 +138,50 @@ def test_an_empty_whois_server_field_is_not_the_next_line():
     assert whois.IANA_SERVER.search("whois:        \n\nstatus:       ACTIVE\n") is None
     assert whois.IANA_SERVER.search("whois:        whois.nic.example\r\n").group(1) == "whois.nic.example"
     assert whois.REGISTRAR_SERVER.search("Registrar WHOIS Server:\r\nRegistrar URL: https://x\r\n") is None
+
+
+async def test_web_pages_through_the_web_port_are_not_kept_here():
+    """With the web port, the cache keeps the pages (and stands in for a dead site): none here."""
+    cache = Cache.memory()
+    http = Http(cache=cache, source_proxy="http://127.0.0.1:3128", web_proxy="http://127.0.0.1:3129")
+    assert http.web_proxied
+    answers = {
+        "a.example": lambda r: httpx.Response(200, text="<html>a</html>", headers={"X-Source-Cache": "MISS; source=web"}),
+        "dead.example": lambda r: httpx.Response(502, text="sourcecache: dead.example: no connection",
+                                                 headers={"X-Source-Cache": "ERROR", "Content-Type": "text/plain"}),
+        "own502.example": lambda r: httpx.Response(502, text="<html>bad gateway</html>",
+                                                   headers={"X-Source-Cache": "MISS; source=web"}),
+    }
+    http._web = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: answers[r.url.host](r)))
+    stored = []
+    cache.set = lambda k, v: stored.append(k)
+    hops, resp = await http.fetch_page("https://a.example/")
+    assert resp.status == 200 and "a</html>" in resp.text
+    hops, resp = await http.fetch_page("https://dead.example/")
+    assert resp.status == 0 and "no connection" in resp.error  # the cache's error: no answer, not the site's 502
+    hops, resp = await http.fetch_page("https://own502.example/")
+    assert resp.status == 502  # the site's own 502 stays the site's
+    assert stored == [] and http.web_cache == {"MISS": 2, "ERROR": 1}
+
+
+async def test_crtsh_database_searches_go_through_the_cache_with_our_row_limit():
+    from domainfinder.sources import crtsh, crtsh_db
+
+    http, seen = wired(lambda r: httpx.Response(
+        200, json=[{"id": 1, "name_value": "a.example", "common_name": "a.example", "result_count": 1}],
+        headers={"X-Source-Cache": "MISS; source=crtsh", "X-Crtsh-Route": "database",
+                 "Content-Type": "application/json"}))
+    asked = []
+    inner = http._source._transport.handler
+    http._source = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: (asked.append(r.url.params), inner(r))[1]))
+    db = crtsh_db.CrtshDb(limit=50_000, search_timeout=300)
+    t1, t2 = crtsh_db.CURRENT.set(db), source_proxy.CURRENT.set("http://127.0.0.1:3128")
+    try:
+        rows = await crtsh.crtsh_json(http, {"O": "Acme Corp", "exclude": "expired"}, 120)
+    finally:
+        crtsh_db.CURRENT.reset(t1)
+        source_proxy.CURRENT.reset(t2)
+    assert rows.backend == "database" and rows.cap == 50_000 and len(rows) == 1
+    assert asked[0]["limit"] == "50000" and asked[0]["O"] == "Acme Corp" and asked[0]["output"] == "json"
+    assert db.queries == 0 and db.via_cache == {"database": 1}  # no connection of our own to port 5432
+    assert "through the source cache: 1 database" in db.summary()

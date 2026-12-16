@@ -18,6 +18,7 @@ a row turn it off. Nothing here is required for a run to succeed.
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 import contextvars
 import logging
 import time
@@ -134,6 +135,7 @@ class CrtshDb:
         self._last_used = 0.0
         self.disabled_reason = ""
         self.queries = 0  # answered by the database
+        self.via_cache: Counter[str] = Counter()  # searches the source cache ran for us, by X-Crtsh-Route
         self.fallbacks = 0  # handed to the web API
         self.failures: list[str] = []  # what went wrong, for the run's notes
         self._failures = 0  # consecutive
@@ -296,6 +298,9 @@ class CrtshDb:
         return bytes(der) if der is not None else None
 
     def summary(self) -> str:
+        if self.via_cache and not self.queries:
+            return "crt.sh: database searches through the source cache: " + ", ".join(
+                f"{n} {route}" for route, n in sorted(self.via_cache.items()))
         if self.disabled_reason and not self.queries:
             return f"crt.sh: web API used (database unavailable: {self.disabled_reason})"
         parts = [f"crt.sh: {self.queries} quer{'y' if self.queries == 1 else 'ies'} via the database"]

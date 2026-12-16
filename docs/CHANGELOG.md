@@ -5,6 +5,19 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## Unreleased (sourcecache branch feature/one-cache)
+
+### Added
+- **Everything through the shared cache, so domainfinder needs no cache of its own.**
+  `DOMAINFINDER_WEB_PROXY` sends the candidates' web pages through sourcecache's web port (0.12.0),
+  which keeps them for 30 days and stands in with a copy up to 7 days old for a bot check or a site
+  that does not answer; domainfinder then keeps no pages itself. With `DOMAINFINDER_SOURCE_PROXY`,
+  crt.sh's database searches go through sourcecache too (its row-limit extension, 0.13.0), which
+  merges earlier cut-off answers and stands in with an earlier answer when the database fails;
+  certificate downloads come through it as well. sourcecache's error for a site it could not reach
+  (`X-Source-Cache: ERROR`) counts as no answer, not as the site's own status. With all four
+  settings, `--no-cache` loses nothing: sourcecache gives an expired answer when a fresh lookup fails.
+
 ## 1.9.25 — 2026-12-16
 
 Checked on four organizations run through the cache and directly at the same

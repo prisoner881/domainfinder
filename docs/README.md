@@ -195,10 +195,11 @@ With [sourcecache](https://github.com/prisoner881/sourcecache) running, put this
 ```
 DOMAINFINDER_SOURCE_PROXY=http://127.0.0.1:3128
 DOMAINFINDER_SOURCE_CA=/path/to/sourcecache-ca.pem
+DOMAINFINDER_WEB_PROXY=http://127.0.0.1:3129
 DOMAINFINDER_DNS_SERVER=127.0.0.2
 ```
 
-Lookups at public sources, WHOIS and DNS then go through it. The candidates' websites and TLS certificates, and the questions put to a domain's own or its registry's nameservers, never do. Don't set `HTTPS_PROXY` for this: it applies to websites too. domainfinder's own cache still comes first. The run's notes say how many requests the source cache answered.
+Lookups at public sources, WHOIS and DNS then go through it, and so do crt.sh's database searches: sourcecache runs them with domainfinder's row limit (`DOMAINFINDER_CRTSH_DB_LIMIT`) instead of a connection of domainfinder's own to port 5432. With `DOMAINFINDER_WEB_PROXY` (sourcecache's web port), the candidates' web pages go through it too: it keeps them for 30 days and stands in with a copy up to 7 days old for a bot check or a site that does not answer, so domainfinder keeps no pages of its own. TLS certificates and the questions put to a domain's own or its registry's nameservers stay direct. Don't set `HTTPS_PROXY` for this: it applies to everything. With all four set, run with `--no-cache`: sourcecache keeps every answer and gives an expired one when a fresh lookup fails, which is what domainfinder's own cache was for. The run's notes say how many requests the source cache answered.
 
 ### 2. Candidate sources
 
@@ -342,8 +343,9 @@ Every setting is optional. Set it in the environment or in `.env` (copy `.env.ex
 | `DOMAINFINDER_CRTSH_DB` | 1 | `--no-crtsh-db` | Ask crt.sh's public database before its web API |
 | `DOMAINFINDER_CRTSH_DB_LIMIT` | 50000 | | Rows per database search (at least 1,000) |
 | `DOMAINFINDER_CRTSH_DB_TIMEOUT` | 300 | | Seconds per database search (at least 30) |
-| `DOMAINFINDER_SOURCE_PROXY` | (none) | | A shared cache for source lookups (sourcecache), e.g. `http://127.0.0.1:3128`; websites never go through it |
+| `DOMAINFINDER_SOURCE_PROXY` | (none) | | A shared cache for source lookups (sourcecache), e.g. `http://127.0.0.1:3128`; with it set, crt.sh's database searches go through it too |
 | `DOMAINFINDER_SOURCE_CA` | (none) | | The shared cache's CA certificate |
+| `DOMAINFINDER_WEB_PROXY` | (none) | | The shared cache's web port for the candidates' web pages, e.g. `http://127.0.0.1:3129` |
 | `DOMAINFINDER_DNS_SERVER` | (none) | | Resolver to ask instead of the system's (IP or IP:port), e.g. the shared cache's DNS listener |
 | `DOMAINFINDER_CACHE_DIR` | current directory | | Where the cache file is kept |
 | `DOMAINFINDER_CACHE_TTL_HOURS` | 720 | `--cache-ttl` | How long cached answers are reused, in hours |

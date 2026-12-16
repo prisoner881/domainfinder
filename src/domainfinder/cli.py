@@ -154,7 +154,7 @@ def main(argv: list[str] | None = None) -> int:
     from .pipeline import run
     from .report import print_table, to_csv, to_json
 
-    if settings.source_proxy or settings.dns_server:
+    if settings.source_proxy or settings.dns_server or settings.web_proxy:
         from .source_proxy import problem
 
         why = asyncio.run(problem(settings))
