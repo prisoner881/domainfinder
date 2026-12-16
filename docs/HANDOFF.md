@@ -129,6 +129,7 @@ seed domain
 | `report.py` | Table, CSV, JSON, banners |
 | `dns.py` | System resolver with DNS-over-HTTPS fallback; answers cached for the record's TTL |
 | `http.py` | httpx client: per-host rate limits, retries, cache, stale fallback, safe redirect handling |
+| `source_proxy.py` | Optional shared source cache (sourcecache): proxy and CA settings, WHOIS through its proxy port, the start-up check |
 | `cache.py` | SQLite cache (WAL, zlib); 30-day lifetime with per-source minimums |
 | `domains.py` | Registrable domains (tldextract), IDN, safe URL parsing (`url_host`, `join_url`) |
 | `contacts.py`, `config.py`, `candidates_io.py` | E-mail and redaction helpers; settings from `.env`; `--import` / `--attested` files |
