@@ -3,19 +3,21 @@
 sourcecache answers requests to public databases (RDAP, WHOIS, crt.sh, SEC, Wikidata, GLEIF,
 HackerTarget, DNS over HTTPS) from its own cache and spreads the rest over several addresses.
 Its proxy port serves sources only. Its web port fetches and caches the candidates' web pages
-too, when DOMAINFINDER_WEB_PROXY is set. The candidates' TLS certificates and the questions put
-to their nameservers always go out directly.
+too, when DOMAINFINDER_WEB_PROXY is set. With DOMAINFINDER_NAMESERVER_PROXY (its DNS listener), the questions
+put to a domain's own and its registry's nameservers go through it too: it asks the server itself
+and keeps the reply. The candidates' TLS certificates always go out directly.
 
 With the proxy set, crt.sh's database searches go through it too (sourcecache runs them with
 domainfinder's row limit) instead of a connection of domainfinder's own to port 5432.
 
-Four settings, each optional:
+Five settings, each optional:
   DOMAINFINDER_SOURCE_PROXY   its proxy, e.g. http://127.0.0.1:3128
   DOMAINFINDER_SOURCE_CA      its CA certificate (needed with either port: it reads HTTPS requests)
   DOMAINFINDER_WEB_PROXY      its web port, e.g. http://127.0.0.1:3129
   DOMAINFINDER_DNS_SERVER     the resolver to ask instead of the system's, e.g. its DNS listener
+  DOMAINFINDER_NAMESERVER_PROXY  its DNS listener, for questions to particular nameservers
 
-With all four set, the run needs no cache of its own (--no-cache): sourcecache keeps every
+With all five set, the run needs no cache of its own (--no-cache): sourcecache keeps every
 answer, and gives an expired one when a fresh lookup fails.
 """
 
@@ -118,4 +120,17 @@ async def problem(settings) -> str:
             await dns.asyncquery.udp(dns.message.make_query("iana.org", "NS"), ip, timeout=8, port=port)
         except (dns.exception.DNSException, OSError) as e:
             return f"the DNS server {settings.dns_server} does not answer ({type(e).__name__})"
+    if getattr(settings, "nameserver_proxy", ""):
+        import dns.asyncquery
+        import dns.exception
+        import dns.message
+
+        try:
+            ip, port = server_port(settings.nameserver_proxy)
+        except ValueError as e:
+            return f"DOMAINFINDER_NAMESERVER_PROXY: an IP address, or one with :port ({e})"
+        try:
+            await dns.asyncquery.udp(dns.message.make_query("iana.org", "NS"), ip, timeout=8, port=port)
+        except (dns.exception.DNSException, OSError) as e:
+            return f"the source cache's DNS listener {settings.nameserver_proxy} does not answer ({type(e).__name__})"
     return ""

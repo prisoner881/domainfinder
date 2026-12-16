@@ -76,14 +76,20 @@ def _negative_ttl_doh(d: dict) -> int:
     return 0
 
 
+NAMESERVER_OPTION = 65431  # sourcecache's EDNS option: port + IPv4 address of the server to ask
+
+
 class Resolver:
     def __init__(self, http: Http, cache: Cache | None = None, mode: str = "auto", timeout: float = 6.0,
-                 server: str = ""):
+                 server: str = "", nameserver_proxy: str = ""):
         self.http = http
         self.cache = cache or Cache.memory()
         self.mode = mode
         self.timeout = timeout
         self.server = server  # ask this resolver instead of the system's: IP or IP:port
+        # questions for a domain's own or its registry's nameservers through the shared cache's DNS
+        # listener, which asks the server itself and keeps its reply: IP or IP:port
+        self.nameserver_proxy = nameserver_proxy
         self._probe_lock = asyncio.Lock()
         self._effective: str | None = None if mode == "auto" else mode
         self._auth_failures = 0  # consecutive failed authoritative NS lookups
@@ -201,7 +207,7 @@ class Resolver:
             for ip in ips:
                 try:
                     q = dns.message.make_query(domain, "NS")
-                    resp, _tcp = await dns.asyncquery.udp_with_fallback(q, ip, timeout=self.timeout)
+                    resp = await self._ask_server(q, ip)
                 except (dns.exception.DNSException, OSError, ValueError) as e:
                     last = f"{host}: {type(e).__name__}"
                     continue
@@ -218,6 +224,29 @@ class Resolver:
                 last = f"{host}: empty answer"
         self._auth_failures += 1
         return DnsAnswer("error", error=last)
+
+    async def _ask_server(self, q, ip: str):
+        """Put the question to one nameserver: directly, or through the shared cache's DNS listener (it asks
+        the server itself, from its own addresses, and keeps the reply) when one is set. The listener echoes
+        its option back; a reply without it came from something else and is not taken."""
+        import dns.asyncquery
+        import dns.edns
+        import dns.exception
+        import socket
+        import struct
+
+        if not self.nameserver_proxy:
+            resp, _tcp = await dns.asyncquery.udp_with_fallback(q, ip, timeout=self.timeout)
+            return resp
+        from .source_proxy import server_port
+
+        option = dns.edns.GenericOption(NAMESERVER_OPTION, struct.pack("!H", 53) + socket.inet_aton(ip))
+        q.use_edns(0, q.ednsflags, 1232, options=[option])
+        proxy, port = server_port(self.nameserver_proxy)
+        resp, _tcp = await dns.asyncquery.udp_with_fallback(q, proxy, port=port, timeout=self.timeout + 10)
+        if not any(o.otype == NAMESERVER_OPTION for o in resp.options):
+            raise dns.exception.DNSException(f"{self.nameserver_proxy} did not ask {ip}: not the source cache?")
+        return resp
 
     async def delegation_ns(self, domain: str, parent: str, max_servers: int = 3) -> DnsAnswer:
         """The NS set the parent zone (`parent`, usually the registry's zone)
@@ -252,7 +281,7 @@ class Resolver:
                 try:
                     q = dns.message.make_query(domain, "NS")
                     q.flags &= ~dns.flags.RD
-                    resp, _tcp = await dns.asyncquery.udp_with_fallback(q, ip, timeout=self.timeout)
+                    resp = await self._ask_server(q, ip)
                 except (dns.exception.DNSException, OSError, ValueError) as e:
                     last = f"{host}: {type(e).__name__}"
                     continue

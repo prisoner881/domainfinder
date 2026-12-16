@@ -17,6 +17,10 @@ features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
   certificate downloads come through it as well. sourcecache's error for a site it could not reach
   (`X-Source-Cache: ERROR`) counts as no answer, not as the site's own status. With all four
   settings, `--no-cache` loses nothing: sourcecache gives an expired answer when a fresh lookup fails.
+- `DOMAINFINDER_NAMESERVER_PROXY`: the questions put to a domain's own nameservers (is the NS set
+  authoritative?) and its registry's (the delegation) go through sourcecache's DNS listener (0.14.0),
+  which asks the server itself and keeps its reply; a reply without sourcecache's echoed option is
+  not taken.
 
 ## 1.9.26 — 2026-12-17
 

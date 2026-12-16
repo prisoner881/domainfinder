@@ -197,7 +197,8 @@ async def run(
                 source_ca=settings.source_ca, web_proxy=settings.web_proxy)
     if settings.hackertarget_cache_only:
         http.cache_only = ("https://api.hackertarget.com/",)
-    resolver = Resolver(http, cache=cache, mode=settings.dns_mode, server=settings.dns_server)
+    resolver = Resolver(http, cache=cache, mode=settings.dns_mode, server=settings.dns_server,
+                        nameserver_proxy=settings.nameserver_proxy)
     collectors = Collectors(http=http, resolver=resolver, rdap=RdapClient(http), tls_check=settings.tls_check,
                             whois=settings.whois)
     from .sources.crtsh_db import CURRENT, CrtshDb
