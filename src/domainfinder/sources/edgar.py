@@ -152,7 +152,9 @@ def registrant_for_domain(tickers: dict, domain: str) -> str:
         run = _run_together(title)
         if not run:
             continue
-        if run == label or (ticker == label and len(label) >= 3 and run.startswith(label)):
+        # 'ZYNTARA CORP' is zyntaracorp.com too: the legal form is part of some labels.
+        whole = "".join(re.findall(r"[a-z0-9]+", sec_title(title).lower()))
+        if run == label or whole == label or (ticker == label and len(label) >= 3 and run.startswith(label)):
             hits[int(row.get("cik_str", 0))] = sec_title(title)
     return next(iter(hits.values())) if len(hits) == 1 else ""
 

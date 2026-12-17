@@ -73,7 +73,17 @@ def same_org(a: str, b: str) -> bool:
     short, long_ = (ta, tb) if len(ta) <= len(tb) else (tb, ta)
     if len(short) < 2 and len("".join(short)) < 10:
         return False
-    return long_[: len(short)] == short
+    if long_[: len(short)] != short:
+        return False
+    # 'American Zyntara Federal Credit Union' or 'Zyntara Employees Association'
+    # carries the company's name but is a body of its own (its members' or
+    # its staff's), not the company.
+    rest = " " + " ".join(long_[len(short):]) + " "
+    return not any(f" {w} " in rest for w in SEPARATE_BODIES)
+
+
+# Words after an organization's name that make the longer name a separate body.
+SEPARATE_BODIES = ("credit union", "fcu", "employees", "employee", "retirees", "alumni")
 
 
 def any_match(name: str, names: list[str]) -> str | None:

@@ -1291,6 +1291,18 @@ class Scorer:
                                    "in a zone the organization administers" if run_by == "soa_rname" else
                                    "reporting to the organization's own account at its DMARC service")))
             return self.high, Classification.OWNED, status
+        brand = self._brand_in(fp.domain)
+        if score < self.high and brand and (len(brand) >= 5 or label(fp.domain) == brand) and \
+                any(e.kind == "netblock" and e.points > 0 for e in ev) and not self._provider_seed() and \
+                not any(e.strength is Strength.NEGATIVE for e in ev):
+            # It carries the organization's brand and is served from the
+            # organization's own registered network (not a cloud's or a
+            # host's): a squatter cannot put a site there. Not for a seed
+            # that hosts others (a provider's network carries its customers),
+            # and a short brand must be the whole name ('zdp' is in 'zdpx').
+            ev.append(Evidence("brand_network", Strength.STRONG, self.high - score,
+                               "the organization's brand, served from the organization's own network"))
+            return self.high, Classification.OWNED, status
         if score >= self.high and strong and control:
             gov = foreign_government_suffix(fp.domain, self.seed.fp.domain)
             if gov:

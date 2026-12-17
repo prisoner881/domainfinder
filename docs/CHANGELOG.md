@@ -5,6 +5,34 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.26 — 2026-12-17
+
+Full re-run of 220 companies (183 from the previous one): owned on those 183
+33,279 → 33,502. Every owned domain that dropped was traced: the credit
+union below (intended), nameservers and redirects that changed, crt.sh's
+partial answers. The Brazilian fix was checked on the seven companies it
+touches.
+
+### Fixed
+- **A credit union, staff or alumni body named after the company is not the
+  company** (F2): "Zyntara Airlines Federal Credit Union" no longer matches
+  "Zyntara Airlines" (words after the name: credit union, FCU, employees,
+  employee, retirees, alumni). One company had 27 of its credit union's
+  domains as owned.
+- **The SEC name with its legal form is the label** (N1c): "ZYNTARA CORP"
+  names zyntaracorp.com when nothing on the seed names its organization (ten
+  seeds in the corpus, all correct).
+- **"Domain Under Protection Serviços de Internet"** (a Brazilian protection
+  service, seen since .br registrations answer through the source cache) is a
+  privacy registrant, not another owner.
+
+### Added
+- **The brand on the organization's own network** (N3, `brand_network`): a
+  domain carrying the brand (five letters or more, or the whole name), served
+  from the organization's own registered network and with nothing against it,
+  is owned. Not for a seed that hosts others. 95 domains in the corpus moved
+  from review (one retailer's state sites, country sites of several others).
+
 ## 1.9.25 — 2026-12-16
 
 Checked on four organizations run through the cache and directly at the same

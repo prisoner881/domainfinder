@@ -1,6 +1,6 @@
 # domainfinder: project handoff
 
-As of 2026-12-16 (release 1.9.25). This document is for whoever picks up
+As of 2026-12-17 (release 1.9.26). This document is for whoever picks up
 development next: a new Claude Code session, a cloud session or a person. Read
 it once in full, then use it as a reference alongside [README.md](README.md)
 (behavior) and [CHANGELOG.md](CHANGELOG.md) (every change).
@@ -18,7 +18,7 @@ repository on the maintainer's machine.
 |---|---|
 | What | **domainfinder**: a Python CLI. Give it one root domain, and it lists the other domains the same organization owns or operates, each with a score and its evidence. |
 | Repository | `prisoner881/domainfinder`, public, MIT license. Changes go straight to `main`. |
-| Released version | 1.9.25 |
+| Released version | 1.9.26 |
 | Language / deps | Python ≥ 3.11: httpx, dnspython, tldextract, cryptography, rich, python-dotenv, idna, psycopg (crt.sh's public database). Dev: pytest, respx. |
 | Size | About 9,300 lines in `src/`; more than 500 offline tests |
 | Current activity | The NAICS expansion: 15 more companies in each of the 20 sectors, each audited against researched ground truth; every proposed rule is re-run over all prior companies before release (section 8). The first validation run (~100 companies) is complete (section 7). |
@@ -75,7 +75,7 @@ repository on the maintainer's machine.
   status, this file's prose) is read before each release.
 - **Every code change** updates `docs/CHANGELOG.md` and the README where
   behavior changes, and adds tests in `tests/test_v<version>.py`
-  (`test_v1924.py` for 1.9.24; `test_source_proxy.py` for 1.9.25).
+  (`test_source_proxy.py` for 1.9.25, `test_v1926.py` for 1.9.26).
 - **No real company names in the repository** (docs, code, tests, commit
   messages). Use the fictional "Zyntara Data Processing, Inc." / `zdp.com`
   and generic descriptions ("a payments processor"). The maintainer's commit
@@ -417,6 +417,10 @@ EOF
   (sourcecache, `source_proxy.py`), off unless its three settings are set.
   Websites, TLS checks, a domain's own nameservers and crt.sh's database stay
   direct. A run stops at the start if the cache does not answer.
+- **1.9.26:** F2 (a credit union, staff or alumni body named after the
+  company is not the company), N1c (the SEC name with its legal form is the
+  label), N3 (`brand_network`: the brand on the organization's own network),
+  and a Brazilian protection service as a privacy registrant.
 
 ---
 
@@ -483,7 +487,7 @@ EOF
 
 ## 8. Open work
 
-1.9.25 is released. The NAICS expansion (below) is in progress.
+1.9.26 is released. The NAICS expansion (below) is in progress.
 
 ### NAICS expansion (started 2026-12-04)
 - **Method:** the maintainer asked for five more companies per NAICS sector,
@@ -506,9 +510,9 @@ EOF
   the maintainer's runs go through the shared source cache, which spreads
   HackerTarget and the other keyless sources over many addresses (with the
   sources' permission), so the daily pause rarely applies.
-- **Where it stands (2026-12-16):** agriculture, mining, utilities,
-  construction, manufacturing and wholesale are complete; retail is under way;
-  13 sectors remain. The re-run corpus has 183 companies. In the 1.9.18 to 1.9.24
+- **Where it stands (2026-12-17):** 19 of the 20 sectors are complete and
+  audited; public administration is under way. The re-run corpus has 220
+  companies. In the 1.9.18 to 1.9.26
   re-runs every owned domain that dropped was traced to the domain itself, a
   source outage or a row or quota limit, none to a new rule. Owned on the 123
   companies of the 1.9.20 corpus: 19,326 (1.9.17) → 19,407 → 19,513 → 19,635 →
@@ -516,11 +520,19 @@ EOF
   In the 1.9.24 re-run one loss came from a new rule (more certificate
   names pushed one organization past the candidate cap); the cap was raised
   before release. Owned on the 168 companies of the 1.9.23 re-run: 27,393 →
-  27,776.
+  27,776. On the 183 of the 1.9.24 re-run: 33,279 → 33,502 (1.9.26).
 - **Control runs:** when a re-run loses domains and the cause is unclear, the
   released version is run on the same companies the same day. Only domains it
   still finds count against the new code.
 - **Candidates for the next batch** (not built):
+  - **C4:** a copyright notice inside a page's JSON data is cut where the
+    string ends (one seed's organization name carried the JSON that followed).
+  - **W1:** Wikidata subsidiary statements with an end date are ignored (a
+    majority stake sold years ago still made a former subsidiary owned).
+  - **N1d:** the SEC name without "Holdings" or "Group", and a label made of
+    the SEC name plus a generic word ("reit"), name the organization.
+  - **B3:** a Brazilian (.br) registrant that is a local subsidiary under
+    another name is not another owner (now visible through the source cache).
   - **P2:** the brand's plural or singular as a .com.
   - **D2:** brand names from the 10-K text, checked as .com spellings
     (a home builder whose brands differ from its own name).
