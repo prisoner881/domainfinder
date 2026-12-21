@@ -157,7 +157,7 @@ class _HostGate:
         self.sem.release()
 
 
-KEEP_HEADERS = ("content-type", "location", "content-security-policy", "retry-after", "server", "x-crtsh-route")
+KEEP_HEADERS = ("content-type", "location", "content-security-policy", "retry-after", "server", "x-crtsh-route", "x-crtsh-limit")
 
 
 class Http:

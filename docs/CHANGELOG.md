@@ -5,7 +5,26 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
-## Unreleased
+## 1.9.27 — 2026-12-21
+
+Full re-run of all 398 companies through the shared cache: owned on the 220
+of the previous re-run 36,438 → 37,286 (398 companies: 65,938). What dropped
+was traced: crt.sh refusing or cancelling large searches (fixed below, and
+in sourcecache), nameservers that changed, one cluster that swings between
+owned and review.
+
+### Changed
+- **`--max-candidates` defaults to 10,000** (was 5,000): with crt.sh's full
+  answers coming through the cache, one organization found 7,991 candidates.
+
+### Fixed
+- **A crt.sh search the shared cache could not answer** falls back to
+  domainfinder's own earlier database answer, then the web API, as without
+  the cache. 33 of 398 organizations had lost their certificate searches.
+- **A database answer cut at the cache's lighter 10,000-row limit**
+  (`X-Crtsh-Limit`, sent when crt.sh cancels the full search) is flagged as
+  cut off and merged with earlier answers, not taken as complete.
+
 
 ### Added
 - **Everything through the shared cache, so domainfinder needs no cache of its own.**

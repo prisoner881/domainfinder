@@ -94,9 +94,9 @@ def test_a_sentence_after_the_copyright_holder_is_not_its_name():
 
 
 
-def test_the_candidate_cap_is_5000():
+def test_the_candidate_cap_is_10000():
     import inspect
 
     from domainfinder import pipeline
 
-    assert inspect.signature(pipeline.run).parameters["max_candidates"].default == 5000
+    assert inspect.signature(pipeline.run).parameters["max_candidates"].default == 10000

@@ -1,6 +1,6 @@
 # domainfinder: project handoff
 
-As of 2026-12-17 (release 1.9.26). This document is for whoever picks up
+As of 2026-12-21 (release 1.9.27). This document is for whoever picks up
 development next: a new Claude Code session, a cloud session or a person. Read
 it once in full, then use it as a reference alongside [README.md](README.md)
 (behavior) and [CHANGELOG.md](CHANGELOG.md) (every change).
@@ -18,7 +18,7 @@ repository on the maintainer's machine.
 |---|---|
 | What | **domainfinder**: a Python CLI. Give it one root domain, and it lists the other domains the same organization owns or operates, each with a score and its evidence. |
 | Repository | `prisoner881/domainfinder`, public, MIT license. Changes go straight to `main`. |
-| Released version | 1.9.26 |
+| Released version | 1.9.27 |
 | Language / deps | Python ≥ 3.11: httpx, dnspython, tldextract, cryptography, rich, python-dotenv, idna, psycopg (crt.sh's public database). Dev: pytest, respx. |
 | Size | About 9,300 lines in `src/`; more than 500 offline tests |
 | Current activity | The NAICS expansion: 15 more companies in each of the 20 sectors, each audited against researched ground truth; every proposed rule is re-run over all prior companies before release (section 8). The first validation run (~100 companies) is complete (section 7). |
@@ -106,7 +106,7 @@ seed domain
        netblock owner; then GLEIF family and SEC Exhibit 21 subsidiaries
   └─ 2. candidate sources (crt.sh org/SAN, TLD sweeps, seed links, EDGAR,
        Wikidata, reverse NS, reverse IP, optional paid sources)
-  └─ fingerprint every candidate (up to --max-candidates, default 5000)
+  └─ fingerprint every candidate (up to --max-candidates, default 10000)
   └─ 3. score: evidence → channels → gates → owned / review / rejected
   └─ second pass from owned/review domains: CSP, certificate SANs,
        redirect targets, acquisition CT search, then re-score to a fixpoint
@@ -409,7 +409,7 @@ EOF
   a provider-default contact sit under 2%).
 - **1.9.24:** T3 (a crt.sh answer cut off at its row limit keeps what earlier
   runs saw), T6 (a name with "and" is searched with "&"), C3 (a copyright
-  holder ends at its legal form), `--max-candidates` 5000 (the largest
+  holder ends at its legal form), `--max-candidates` 5000, later 10,000 (the largest
   organization found 3,900 candidates; a fair share per source was tried and
   lost more). Docs checked by `tests/test_docs.py`.
 - **1.9.25:** source lookups (RDAP, WHOIS, crt.sh's web API, SEC, Wikidata,
@@ -421,6 +421,11 @@ EOF
   company is not the company), N1c (the SEC name with its legal form is the
   label), N3 (`brand_network`: the brand on the organization's own network),
   and a Brazilian protection service as a privacy registrant.
+- **1.9.27:** everything through the shared source cache (web pages,
+  crt.sh's database searches, questions to nameservers, cache-only
+  HackerTarget answers), so domainfinder can run without a cache of its own;
+  a crt.sh search the cache cannot answer falls back to our own earlier
+  answer, then the web API; `--max-candidates` 10,000.
 
 ---
 
@@ -487,7 +492,7 @@ EOF
 
 ## 8. Open work
 
-1.9.26 is released. The NAICS expansion (below) is in progress.
+1.9.27 is released. The NAICS expansion (below) is complete.
 
 ### NAICS expansion (started 2026-12-04)
 - **Method:** the maintainer asked for five more companies per NAICS sector,
@@ -509,10 +514,11 @@ EOF
   reboot (each result is renamed into place only when complete). From 1.9.25
   the maintainer's runs go through the shared source cache, which spreads
   HackerTarget and the other keyless sources over many addresses (with the
-  sources' permission), so the daily pause rarely applies.
-- **Where it stands (2026-12-17):** 19 of the 20 sectors are complete and
-  audited; public administration is under way. The re-run corpus has 220
-  companies. In the 1.9.18 to 1.9.26
+  sources' permission), so the daily pause rarely applies. Re-runs look HackerTarget up live once a
+  stored answer is older than its 7 days (maintainer's rule, 2026-12-17).
+- **Where it stands (2026-12-21):** all 20 sectors are complete and
+  audited (one seed set aside: a public suffix). The re-run corpus has 398
+  companies. In the 1.9.18 to 1.9.27
   re-runs every owned domain that dropped was traced to the domain itself, a
   source outage or a row or quota limit, none to a new rule. Owned on the 123
   companies of the 1.9.20 corpus: 19,326 (1.9.17) → 19,407 → 19,513 → 19,635 →
@@ -520,7 +526,8 @@ EOF
   In the 1.9.24 re-run one loss came from a new rule (more certificate
   names pushed one organization past the candidate cap); the cap was raised
   before release. Owned on the 168 companies of the 1.9.23 re-run: 27,393 →
-  27,776. On the 183 of the 1.9.24 re-run: 33,279 → 33,502 (1.9.26).
+  27,776. On the 183 of the 1.9.24 re-run: 33,279 → 33,502 (1.9.26). On
+  the 220 of the 1.9.26 re-run: 36,438 → 37,286 (1.9.27).
 - **Control runs:** when a re-run loses domains and the cause is unclear, the
   released version is run on the same companies the same day. Only domains it
   still finds count against the new code.

@@ -185,7 +185,7 @@ async def run(
     extra_candidates: list[str] | None = None,
     imported_candidates: list[tuple[str, str]] | None = None,
     import_notes: list[str] | None = None,
-    max_candidates: int = 5000,
+    max_candidates: int = 10000,
     progress: Callable[[str, int, int], None] | None = None,
     attested: list[tuple[str, str]] | None = None,
 ) -> RunReport:

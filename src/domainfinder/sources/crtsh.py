@@ -81,7 +81,18 @@ async def crtsh_json(http: Http, params: dict[str, str], timeout: float) -> CtRo
 
     db = CURRENT.get()
     if db is not None and SOURCE_PROXY.get():
-        return await _crtsh_via_source_cache(http, params, db)
+        rows = await _crtsh_via_source_cache(http, params, db)
+        if rows is not None:
+            return rows
+        # The shared cache had neither a fresh nor an earlier answer (a large
+        # organization's search timed out there, say): an earlier database
+        # answer of our own, then the web API, as without the shared cache.
+        stale = http.cache.get_stale(f"CTDB {db.limit} " + json.dumps(params, sort_keys=True))
+        if stale is not None and isinstance(stale[0], list):
+            http.stale_hosts["crt.sh (database)"] += 1
+            return CtRows(stale[0], "database", db.limit)
+        found = await _crtsh_web(http, params, timeout)
+        return None if found is None else CtRows(found, "web", WEB_CAP)
     if db is not None and not db.disabled_reason:
         key = f"CTDB {db.limit} " + json.dumps(params, sort_keys=True)
         cached = http.cache.get(key, CT_TTL)
@@ -125,7 +136,10 @@ async def _crtsh_via_source_cache(http: Http, params: dict[str, str], db) -> CtR
     db.via_cache[route] += 1
     if route == "web":
         return CtRows(rows, "web", WEB_CAP)
-    return CtRows(rows, "database", db.limit)
+    # crt.sh cancelled the full search and the cache asked again with its own
+    # 10,000-row cap: a cut-off answer at that cap, not at ours.
+    cap = r.headers.get("x-crtsh-limit", "")
+    return CtRows(rows, "database", int(cap) if cap.isdigit() else db.limit)
 
 
 async def _crtsh_web(http: Http, params: dict[str, str], timeout: float) -> list[dict] | None:

@@ -139,7 +139,7 @@ Some domains use non-Latin scripts: `example.信息` is a domain under `.信息`
 * CSV files are written as UTF-8 with a byte-order mark, so Excel displays `信息` correctly. The raw `fingerprint` objects in JSON keep the ASCII form, since they record DNS data as DNS returned it.
 * Unicode input works too: `domainfinder example.信息` or `--candidate example.信息`.
 
-Other options: `--all-tlds` (sweep every TLD, not just the common ones), `--brand` (extra brand labels for the ccTLD sweep), `--sources` / `--skip` (pick sources), `--max-candidates` (default 5000), `--concurrency`, `--dns auto|system|doh`, `--no-tls`, `--no-whois`, `--no-crtsh-db`, `--no-csp`, `--no-cache`, `--cache-ttl HOURS`, `--high-threshold`, `--review-threshold`, `--no-hackertarget`, `--debug`.
+Other options: `--all-tlds` (sweep every TLD, not just the common ones), `--brand` (extra brand labels for the ccTLD sweep), `--sources` / `--skip` (pick sources), `--max-candidates` (default 10000), `--concurrency`, `--dns auto|system|doh`, `--no-tls`, `--no-whois`, `--no-crtsh-db`, `--no-csp`, `--no-cache`, `--cache-ttl HOURS`, `--high-threshold`, `--review-threshold`, `--no-hackertarget`, `--debug`.
 
 Output has three sections:
 
@@ -373,7 +373,7 @@ Options without a variable:
 | `--candidate DOMAIN`, `--import FILE` | Verify these domains too ([Importing candidate domains](#importing-candidate-domains)) |
 | `--attested FILE`, `--attested-domain DOMAIN` | Domains the organization states it owns ([Attested domains](#attested-domains)) |
 | `--sources LIST`, `--skip LIST`, `--list-sources` | Use only these sources, leave these out, or list them |
-| `--max-candidates N` | Verify at most this many candidates (default 5000) |
+| `--max-candidates N` | Verify at most this many candidates (default 10000) |
 | `--no-tls` | Skip live certificate checks |
 | `--no-cache` | Neither read nor write the cache |
 | `--debug`, `--version`, `--help` | Debug logging; the version; all options |

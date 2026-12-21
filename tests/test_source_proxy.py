@@ -233,3 +233,40 @@ async def test_cache_only_hosts_are_answered_from_the_shared_cache_only():
     r = await http.get("https://api.hackertarget.com/hostsearch/?q=new.example")
     assert r.status == 0 and r.error == "cache only"
     assert [s[0] for s in seen] == ["cache", "cache"]
+
+
+async def test_a_failed_crtsh_search_in_the_cache_falls_back_to_our_earlier_answer(tmp_path):
+    import json
+
+    from domainfinder.sources import crtsh, crtsh_db
+
+    http, seen = wired(lambda r: httpx.Response(504, text="timed out", headers={"X-Source-Cache": "ERROR"}))
+    http.cache = Cache(tmp_path / "c.sqlite", 3600)
+    db = crtsh_db.CrtshDb(limit=50_000, search_timeout=300)
+    params = {"O": "Acme Corp", "exclude": "expired"}
+    earlier = [{"id": 7, "name_value": "b.example", "common_name": "b.example"}]
+    http.cache.set(f"CTDB {db.limit} " + json.dumps(params, sort_keys=True), earlier)
+    t1, t2 = crtsh_db.CURRENT.set(db), source_proxy.CURRENT.set("http://127.0.0.1:3128")
+    try:
+        rows = await crtsh.crtsh_json(http, params, 120)
+    finally:
+        crtsh_db.CURRENT.reset(t1)
+        source_proxy.CURRENT.reset(t2)
+    assert rows is not None and rows.backend == "database" and [r["id"] for r in rows] == [7]
+
+
+async def test_a_database_answer_cut_at_the_caches_lighter_limit_is_flagged():
+    from domainfinder.sources import crtsh, crtsh_db
+
+    rows10k = [{"id": i, "name_value": f"h{i}.example", "common_name": f"h{i}.example"} for i in range(10_000)]
+    http, seen = wired(lambda r: httpx.Response(
+        200, json=rows10k, headers={"X-Source-Cache": "MISS; source=crtsh", "X-Crtsh-Route": "database (limit 10000)",
+                                    "X-Crtsh-Limit": "10000", "Content-Type": "application/json"}))
+    db = crtsh_db.CrtshDb(limit=50_000, search_timeout=300)
+    t1, t2 = crtsh_db.CURRENT.set(db), source_proxy.CURRENT.set("http://127.0.0.1:3128")
+    try:
+        rows = await crtsh.crtsh_json(http, {"O": "Acme Corp"}, 120)
+    finally:
+        crtsh_db.CURRENT.reset(t1)
+        source_proxy.CURRENT.reset(t2)
+    assert rows.cap == 10_000 and rows.truncated
