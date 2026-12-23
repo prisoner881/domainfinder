@@ -157,7 +157,8 @@ class _HostGate:
         self.sem.release()
 
 
-KEEP_HEADERS = ("content-type", "location", "content-security-policy", "retry-after", "server", "x-crtsh-route", "x-crtsh-limit")
+KEEP_HEADERS = ("content-type", "location", "content-security-policy", "retry-after", "server", "x-crtsh-route",
+                "x-crtsh-limit", "x-source-cache", "age")
 
 
 class Http:
@@ -171,6 +172,7 @@ class Http:
         source_proxy: str = "",
         source_ca: str = "",
         web_proxy: str = "",
+        fresh_after: float = 0.0,
     ):
         self.cache = cache or Cache.memory()
         self.timeout = timeout
@@ -218,6 +220,13 @@ class Http:
                 limits=httpx.Limits(max_connections=128, max_keepalive_connections=16),
                 proxy=web_proxy, verify=ssl_context(source_ca), **{**common, "trust_env": False},
             )
+        if fresh_after:
+            # --fresh: the cache fetches again what it stored before the run started (never sent upstream).
+            from .source_proxy import FRESH_HEADER
+
+            for c in (self._source, self._web if self.web_proxied else None):
+                if c is not None:
+                    c.headers[FRESH_HEADER] = f"{fresh_after:.3f}"
         self.web_cache: Counter[str] = Counter()  # the web port's answers: HIT, MISS, STALE, ERROR
         self.direct_hosts: set[str] = set()  # API hosts the source cache does not serve (keyed providers, ...)
         self.source_cache: Counter[str] = Counter()  # its answers: HIT, MISS, SHARED, BYPASS
@@ -326,6 +335,7 @@ class Http:
         store: bool = True,
         stale_ok: bool = True,
         cache_params: dict[str, Any] | None = None,
+        max_bytes: int = 20_000_000,
     ) -> Response:
         """GET a URL (no redirect following), cached by URL+params.
 
@@ -355,9 +365,11 @@ class Http:
             if cached is not None:
                 hit = Response.from_cache(cached)
                 # Answers cached by an older version were not checked: re-check.
-                if not (hit.ok and valid is not None and not valid(hit)):
+                # A 404 kept by an older version is asked again where 404s are not kept now.
+                if not (hit.ok and valid is not None and not valid(hit)) and not (hit.status == 404 and not cache_404):
                     return hit
-        resp = await self._request(url, params=params, headers=headers, timeout=timeout, retries=retries)
+        resp = await self._request(url, params=params, headers=headers, timeout=timeout, retries=retries,
+                                   max_bytes=max_bytes)
         cacheable = (301, 302, 303, 307, 308, 404) if cache_404 else (301, 302, 303, 307, 308)
         good = bool(resp.status) and (resp.ok or resp.status in cacheable or cache_errors)
         if good and resp.ok and valid is not None and not valid(resp):
@@ -378,6 +390,20 @@ class Http:
             return None
         r = Response.from_cache(hit[0])
         r.stale_age = hit[1]
+        return r
+
+    async def peek_shared(self, url: str) -> Response | None:
+        """Like `peek`, and when our own cache has nothing, the shared source
+        cache's stored answer (fresh or kept after expiry), asked with
+        only-if-cached: it never contacts the source, so a back-off holds."""
+        hit = self.peek(url)
+        if hit is not None or self._source is None or url_host(url) in self.direct_hosts:
+            return hit
+        r = await self._request(url, headers={"Cache-Control": "only-if-cached"}, retries=0)
+        if not r.ok:
+            return None
+        if "stale" in r.headers.get("x-source-cache", "").lower():
+            r.stale_age = float(r.headers.get("age", "1") or 1) or 1.0
         return r
 
     def _stale(self, key: str, url: str, fresh: Response) -> Response:
@@ -434,11 +460,13 @@ class Http:
         timeout: float | None = None,
         retries: int | None = None,
         valid: Callable[[Response], bool] | None = None,
+        cache_404: bool = True,
     ) -> Response:
         """GET following redirects (for APIs like RDAP that redirect)."""
         current = url
         for _ in range(max_redirects + 1):
-            r = await self.get(current, headers=headers, ttl=ttl, timeout=timeout, retries=retries, valid=valid)
+            r = await self.get(current, headers=headers, ttl=ttl, timeout=timeout, retries=retries, valid=valid,
+                               cache_404=cache_404)
             loc = r.headers.get("location")
             nxt = join_url(current, loc) if r.status in (301, 302, 303, 307, 308) and loc else ""
             if nxt:

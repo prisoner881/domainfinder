@@ -23,6 +23,49 @@ def _bool(name: str, default: bool) -> bool:
     return v in ("1", "true", "yes", "on")
 
 
+DISCOVER_URL = "http://127.0.0.1:8099/discover"
+PROXY_SETTINGS = ("DOMAINFINDER_SOURCE_PROXY", "DOMAINFINDER_WEB_PROXY", "DOMAINFINDER_DNS_SERVER",
+                  "DOMAINFINDER_NAMESERVER_PROXY")
+
+
+def discover_source_cache(url: str = DISCOVER_URL) -> bool:
+    """Use a shared source cache (sourcecache) running on this machine when
+    none is configured: its discovery address names its proxy, web port, DNS
+    listener and CA. Nothing answers there: the run goes direct, as before.
+    DOMAINFINDER_SOURCE_CACHE=off (or --no-source-cache) skips this, and any
+    of the proxy settings given by hand wins. True when one was found."""
+    if _env("DOMAINFINDER_SOURCE_CACHE").lower() in ("off", "0", "no", "false"):
+        return False
+    if any(_env(n) for n in PROXY_SETTINGS):
+        return False
+    import json
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(url, timeout=1.5) as r:  # noqa: S310 - a fixed local address
+            d = json.load(r)
+        proxy, web, dns, pem = d.get("proxy", ""), d.get("web", ""), (d.get("dns") or [""])[0], d.get("ca_pem", "")
+    except Exception:  # noqa: BLE001 - no cache there (or not one we understand): go direct
+        return False
+    if not (proxy and pem):
+        return False
+    ca = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "domainfinder" / "sourcecache-ca.pem"
+    try:
+        ca.parent.mkdir(parents=True, exist_ok=True)
+        if not ca.exists() or ca.read_text() != pem:
+            ca.write_text(pem)
+    except OSError:
+        return False
+    os.environ["DOMAINFINDER_SOURCE_PROXY"] = proxy
+    os.environ["DOMAINFINDER_SOURCE_CA"] = str(ca)
+    if web:
+        os.environ["DOMAINFINDER_WEB_PROXY"] = web
+    if dns:
+        os.environ["DOMAINFINDER_DNS_SERVER"] = dns
+        os.environ["DOMAINFINDER_NAMESERVER_PROXY"] = dns
+    return True
+
+
 def default_cache_dir() -> Path:
     """The directory the tool runs in: the cache file sits next to the results."""
     return Path.cwd()
@@ -67,7 +110,8 @@ class Settings:
     source_ca: str = ""  # its CA certificate
     web_proxy: str = ""  # the shared cache's web port, for the candidates' web pages (source_proxy.py)
     dns_server: str = ""  # resolver to ask instead of the system's: IP or IP:port
-    nameserver_proxy: str = ""  # the shared cache's DNS listener, for questions to particular nameservers
+    nameserver_proxy: str = ""
+    fresh: bool = False  # the shared cache fetches again what it stored before the run started  # the shared cache's DNS listener, for questions to particular nameservers
     idn: str = "unicode"  # how internationalized names are written out: unicode | punycode
 
     @classmethod
@@ -79,8 +123,13 @@ class Settings:
                 load_dotenv(override=False)
             except ImportError:  # pragma: no cover - optional
                 pass
+        discover_source_cache()
         cache_dir = _env("DOMAINFINDER_CACHE_DIR")
+        # With the shared source cache in front of the sources and the web pages,
+        # it keeps every answer: no cache file of our own unless asked for.
+        shared = bool(_env("DOMAINFINDER_SOURCE_PROXY") and _env("DOMAINFINDER_WEB_PROXY"))
         return cls(
+            use_cache=_bool("DOMAINFINDER_CACHE", not shared) if _env("DOMAINFINDER_CACHE") else not shared,
             dns_mode=_env("DOMAINFINDER_DNS_MODE", "auto") or "auto",
             cache_dir=Path(cache_dir) if cache_dir else default_cache_dir(),
             cache_ttl_hours=_int("DOMAINFINDER_CACHE_TTL_HOURS", 720),
@@ -114,5 +163,6 @@ class Settings:
             web_proxy=_env("DOMAINFINDER_WEB_PROXY"),
             dns_server=_env("DOMAINFINDER_DNS_SERVER"),
             nameserver_proxy=_env("DOMAINFINDER_NAMESERVER_PROXY"),
+            fresh=_bool("DOMAINFINDER_FRESH", False),
             idn="punycode" if _env("DOMAINFINDER_IDN").lower() == "punycode" else "unicode",
         )

@@ -171,19 +171,37 @@ def merge_info(info: RdapInfo, extra: RdapInfo) -> None:
     info.sources += [s for s in extra.sources if s not in info.sources]
 
 
-def related_links(d: dict[str, Any], self_url: str) -> list[str]:
+def related_links(d: dict[str, Any], self_url: str, domain: str = "") -> list[str]:
     out = []
     for link in d.get("links") or []:
         if not isinstance(link, dict):
             continue
         href = link.get("href") or ""
         if link.get("rel") == "related" and "rdap" in str(link.get("type", "rdap")) and href.startswith("http"):
+            if domain and "/domain/" not in href.lower():
+                # Some registries link the registrar's RDAP base, not its record
+                # for the domain (.sg: 'https://rdap.registrar.example/v1/').
+                href = href.rstrip("/") + "/domain/" + domain.lower()
             if href.rstrip("/").lower() != self_url.rstrip("/").lower():
                 out.append(href)
     return out
 
 
 # ------------------------------------------------------------- bootstrap ---
+
+def _local_host(host: str) -> bool:
+    """localhost, or a loopback, private or link-local IP address."""
+    import ipaddress
+
+    h = host.strip("[]").lower()
+    if h == "localhost" or h.endswith(".localhost"):
+        return True
+    try:
+        ip = ipaddress.ip_address(h)
+    except ValueError:
+        return False
+    return ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_unspecified
+
 
 class Bootstrap:
     def __init__(self, http: Http):
@@ -365,7 +383,7 @@ class RdapClient:
             return info
         parse_domain(data, info, url_host(r.url) or url)
         # The registrar's RDAP often carries registrant fields the registry lacks.
-        for href in related_links(data, r.url)[:1]:
+        for href in related_links(data, r.url, domain)[:1]:
             if self.defer_registrar:
                 self._deferred[domain] = (href, info)
             elif not await self._registrar(href, info):
@@ -454,8 +472,13 @@ class RdapClient:
         host = url_host(href) or href
         if first:
             self.registrar_lookups += 1
+        if _local_host(host):
+            # Some registries name 127.0.0.1 or a private address as the
+            # registrar's RDAP server: never a lookup on this machine or network.
+            self._fail(host, "registrar RDAP server is a local address", first)
+            return False
         if self._cooling(host):
-            hit = self.http.peek(href)  # no request while backing off
+            hit = await self.http.peek_shared(href)  # no request to the registrar while backing off
             if hit is not None and registrar_answer(hit):
                 parse_domain(hit.json(), info, host)
                 if hit.stale_age:
@@ -463,7 +486,10 @@ class RdapClient:
                 return True
             self._fail(host, "backing off (rate limited)", first)
             return False
-        rr = await self.http.get_follow(href, headers=ACCEPT, ttl=RDAP_TTL, retries=0, valid=registrar_answer)
+        # A registrar's 404 for a domain its registry lists is the registrar
+        # failing (a bad evening at its RDAP server), not an answer: never kept.
+        rr = await self.http.get_follow(href, headers=ACCEPT, ttl=RDAP_TTL, retries=0, valid=registrar_answer,
+                                        cache_404=False)
         if _rate_limited(rr):
             self._cool_down(host, rr)
         if rr.ok and registrar_answer(rr):

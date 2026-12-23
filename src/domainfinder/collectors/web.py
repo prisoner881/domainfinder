@@ -71,6 +71,9 @@ def extract_copyright(html: str) -> list[str]:
     for m in COPYRIGHT.finditer(text):
         before = text[max(0, m.start() - 60):m.start()]
         name = " ".join(m.group("name").split())
+        # A notice inside a page's JSON data ('...Inc."}},"bottomContent":...')
+        # ends where the string does: no company name holds these characters.
+        name = re.split(r'["{}<>\\]', name, maxsplit=1)[0]
         cut = NAME_END.search(" " + name)
         if cut:
             name = name[:max(0, cut.start() - 1)]

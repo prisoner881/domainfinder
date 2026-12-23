@@ -14,6 +14,7 @@ log = logging.getLogger(__name__)
 
 TICKERS = "https://www.sec.gov/files/company_tickers.json"
 SUBMISSIONS = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
+COMPANY_SEARCH = "https://www.sec.gov/cgi-bin/browse-edgar"
 ARCHIVE = "https://www.sec.gov/Archives/edgar/data/{cik}/{acc}/"
 TTL = 7 * 86400
 CELL = re.compile(r"<t[dh][^>]*>(.*?)</t[dh]>", re.I | re.S)
@@ -127,6 +128,12 @@ LEGAL_TAIL = {"inc", "incorporated", "co", "corp", "corporation", "company", "ll
               "plc", "sa", "nv", "ag", "the"}
 
 
+# Words after a registrant's name that its domain often leaves out, and
+# generic words a domain adds after the name.
+HOLDING_WORDS = ("holdings", "holding", "group")
+LABEL_SUFFIXES = ("reit", "group", "hq", "usa", "online", "inc", "corp")
+
+
 def _run_together(title: str) -> str:
     """'ZYNTARA DATA PROCESSING INC' → 'zyntaradataprocessing' (legal forms dropped)."""
     words = re.findall(r"[a-z0-9]+", sec_title(title).lower())
@@ -147,6 +154,7 @@ def registrant_for_domain(tickers: dict, domain: str) -> str:
     if len(label) < 2:
         return ""
     hits: dict[int, str] = {}
+    loose: dict[int, str] = {}  # without Holdings/Group, or with a generic word: only when nothing matches exactly
     for row in tickers.values():
         title, ticker = row.get("title", ""), str(row.get("ticker", "")).lower()
         run = _run_together(title)
@@ -154,9 +162,17 @@ def registrant_for_domain(tickers: dict, domain: str) -> str:
             continue
         # 'ZYNTARA CORP' is zyntaracorp.com too: the legal form is part of some labels.
         whole = "".join(re.findall(r"[a-z0-9]+", sec_title(title).lower()))
+        # 'ZYNTARA DATA HOLDINGS INC' is zyntaradata.com, and zyntarareit.com
+        # is 'ZYNTARA INC' with a generic word after its name.
+        bare = re.sub(f"({'|'.join(HOLDING_WORDS)})$", "", run)
+        suffixed = any(label == bare + w for w in LABEL_SUFFIXES)
         if run == label or whole == label or (ticker == label and len(label) >= 3 and run.startswith(label)):
             hits[int(row.get("cik_str", 0))] = sec_title(title)
-    return next(iter(hits.values())) if len(hits) == 1 else ""
+        elif len(bare) >= 4 and (bare == label or suffixed):
+            loose[int(row.get("cik_str", 0))] = sec_title(title)
+    if hits:
+        return next(iter(hits.values())) if len(hits) == 1 else ""
+    return next(iter(loose.values())) if len(loose) == 1 else ""
 
 
 def guesses(name: str) -> list[str]:
@@ -169,6 +185,18 @@ def guesses(name: str) -> list[str]:
     return [f"{slug}.com"]
 
 
+def search_form(name: str) -> str:
+    """The organization's name as SEC's company search (which matches from the
+    start of the conformed name) expects it: 'The Zyntara Corporation' →
+    'Zyntara Corp', 'Quillon, Incorporated' → 'Quillon Inc'."""
+    n = re.sub(r"(?i)^the\s+", "", name.strip())
+    n = re.sub(r"[,.]", "", n)
+    n = re.sub(r"(?i)\bcorporation$", "Corp", n)
+    n = re.sub(r"(?i)\bincorporated$", "Inc", n)
+    n = re.sub(r"(?i)\bcompany$", "Co", n)
+    return " ".join(n.split())
+
+
 class EdgarSource(Source):
     name = "edgar"
     description = "SEC EDGAR Exhibit 21 subsidiary names → <name>.com guesses"
@@ -178,6 +206,36 @@ class EdgarSource(Source):
 
     def disabled_reason(self) -> str:
         return "set DOMAINFINDER_SEC_USER_AGENT (name + contact e-mail, per SEC policy)"
+
+    async def _last_10k(self, ctx: SourceContext, hdr: dict, cik: int) -> str | None:
+        """The accession number (no dashes) of the registrant's latest 10-K, or None."""
+        r = await ctx.http.get(SUBMISSIONS.format(cik=cik), headers=hdr, ttl=TTL)
+        if not r.ok:
+            return None
+        try:
+            recent = r.json()["filings"]["recent"]
+            idx = next(i for i, f in enumerate(recent["form"]) if f == "10-K")
+            return recent["accessionNumber"][idx].replace("-", "")
+        except (ValueError, KeyError, StopIteration):
+            return None
+
+    async def _former_registrant(self, ctx: SourceContext, hdr: dict) -> int | None:
+        """A company that filed 10-Ks but is no longer in SEC's ticker list (taken
+        private, deregistered, delisted): SEC's company search names one company
+        with the organization's name, and its last Exhibit 21 still applies."""
+        for name in ctx.org_names[:2]:
+            r = await ctx.http.get(COMPANY_SEARCH, headers=hdr, ttl=TTL,
+                                   params={"action": "getcompany", "company": search_form(name), "type": "10-K",
+                                           "owner": "include", "count": "10", "output": "atom"})
+            if not r.ok:
+                continue
+            m = re.search(r"<cik>(\d+)</cik>.*?<conformed-name>([^<]+)</conformed-name>", r.text, re.S)
+            if m and "<entry>" in r.text and same_org(htmllib.unescape(m.group(2)), name):
+                ctx.notes.append(f"edgar: {htmllib.unescape(m.group(2))}, the registrant with 10-K filings, is not the "
+                                 "one in SEC's current ticker list (taken private, deregistered, or replaced by a new "
+                                 "holding company): its last Exhibit 21 is used")
+                return int(m.group(1))
+        return None
 
     async def candidates(self, ctx: SourceContext) -> list[Candidate]:
         hdr = {"User-Agent": self.settings.sec_user_agent}
@@ -194,16 +252,18 @@ class EdgarSource(Source):
         except (ValueError, KeyError, AttributeError):
             return []
         if cik is None:
+            cik = await self._former_registrant(ctx, hdr)
+        if cik is None:
             ctx.notes.append("edgar: no SEC registrant matches the seed's organization")
             return []
-        r = await ctx.http.get(SUBMISSIONS.format(cik=cik), headers=hdr, ttl=TTL)
-        if not r.ok:
-            return []
-        try:
-            recent = r.json()["filings"]["recent"]
-            idx = next(i for i, f in enumerate(recent["form"]) if f == "10-K")
-            acc = recent["accessionNumber"][idx].replace("-", "")
-        except (ValueError, KeyError, StopIteration):
+        acc = await self._last_10k(ctx, hdr, cik)
+        if acc is None:
+            # A new holding company that took over the ticker has filed no 10-K
+            # yet: the registrant that did (the name SEC's search finds) still applies.
+            older = await self._former_registrant(ctx, hdr)
+            if older is not None and older != cik:
+                cik, acc = older, await self._last_10k(ctx, hdr, older)
+        if acc is None:
             ctx.notes.append("edgar: no 10-K found")
             return []
         base = ARCHIVE.format(cik=cik, acc=acc)

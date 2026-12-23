@@ -107,6 +107,11 @@ class Resolver:
 
             ip, r.port = server_port(self.server)
             r.nameservers = [ip]
+            from .source_proxy import fresh_option
+
+            opt = fresh_option()
+            if opt is not None:
+                r.use_edns(0, 0, 1232, options=[opt])
         r.lifetime = self.timeout
         try:
             ans = await r.resolve(name, rtype, raise_on_no_answer=False)
@@ -241,7 +246,9 @@ class Resolver:
         from .source_proxy import server_port
 
         option = dns.edns.GenericOption(NAMESERVER_OPTION, struct.pack("!H", 53) + socket.inet_aton(ip))
-        q.use_edns(0, q.ednsflags, 1232, options=[option])
+        from .source_proxy import fresh_option
+
+        q.use_edns(0, q.ednsflags, 1232, options=[o for o in (option, fresh_option()) if o is not None])
         proxy, port = server_port(self.nameserver_proxy)
         resp, _tcp = await dns.asyncquery.udp_with_fallback(q, proxy, port=port, timeout=self.timeout + 10)
         if not any(o.otype == NAMESERVER_OPTION for o in resp.options):

@@ -1,6 +1,6 @@
 # domainfinder: project handoff
 
-As of 2026-12-21 (release 1.9.27). This document is for whoever picks up
+As of 2026-12-23 (release 1.9.28). This document is for whoever picks up
 development next: a new Claude Code session, a cloud session or a person. Read
 it once in full, then use it as a reference alongside [README.md](README.md)
 (behavior) and [CHANGELOG.md](CHANGELOG.md) (every change).
@@ -18,7 +18,7 @@ repository on the maintainer's machine.
 |---|---|
 | What | **domainfinder**: a Python CLI. Give it one root domain, and it lists the other domains the same organization owns or operates, each with a score and its evidence. |
 | Repository | `prisoner881/domainfinder`, public, MIT license. Changes go straight to `main`. |
-| Released version | 1.9.27 |
+| Released version | 1.9.28 |
 | Language / deps | Python ≥ 3.11: httpx, dnspython, tldextract, cryptography, rich, python-dotenv, idna, psycopg (crt.sh's public database). Dev: pytest, respx. |
 | Size | About 9,300 lines in `src/`; more than 500 offline tests |
 | Current activity | The NAICS expansion: 15 more companies in each of the 20 sectors, each audited against researched ground truth; every proposed rule is re-run over all prior companies before release (section 8). The first validation run (~100 companies) is complete (section 7). |
@@ -426,6 +426,12 @@ EOF
   HackerTarget answers), so domainfinder can run without a cache of its own;
   a crt.sh search the cache cannot answer falls back to our own earlier
   answer, then the web API; `--max-candidates` 10,000.
+- **1.9.28:** no cache of our own behind the shared cache, which is found
+  by default (`/discover`); `--fresh`; SEC: names without Holdings/Group,
+  former registrants by company search, a new holding company's
+  predecessor; registrar RDAP: no 404s kept, base links completed, no local
+  addresses, back-off reads the shared cache; crt.sh answers up to 200 MB;
+  copyright notices in JSON.
 
 ---
 
@@ -492,7 +498,7 @@ EOF
 
 ## 8. Open work
 
-1.9.27 is released. The NAICS expansion (below) is complete.
+1.9.28 is released. The NAICS expansion (below) is complete.
 
 ### NAICS expansion (started 2026-12-04)
 - **Method:** the maintainer asked for five more companies per NAICS sector,
@@ -518,7 +524,7 @@ EOF
   stored answer is older than its 7 days (maintainer's rule, 2026-12-17).
 - **Where it stands (2026-12-21):** all 20 sectors are complete and
   audited (one seed set aside: a public suffix). The re-run corpus has 398
-  companies. In the 1.9.18 to 1.9.27
+  companies. In the 1.9.18 to 1.9.28
   re-runs every owned domain that dropped was traced to the domain itself, a
   source outage or a row or quota limit, none to a new rule. Owned on the 123
   companies of the 1.9.20 corpus: 19,326 (1.9.17) → 19,407 → 19,513 → 19,635 →
@@ -527,17 +533,25 @@ EOF
   names pushed one organization past the candidate cap); the cap was raised
   before release. Owned on the 168 companies of the 1.9.23 re-run: 27,393 →
   27,776. On the 183 of the 1.9.24 re-run: 33,279 → 33,502 (1.9.26). On
-  the 220 of the 1.9.26 re-run: 36,438 → 37,286 (1.9.27).
+  the 220 of the 1.9.26 re-run: 36,438 → 37,286 (1.9.27). On all 398:
+  65,938 → 68,870 (1.9.28).
 - **Control runs:** when a re-run loses domains and the cause is unclear, the
   released version is run on the same companies the same day. Only domains it
   still finds count against the new code.
 - **Candidates for the next batch** (not built):
-  - **C4:** a copyright notice inside a page's JSON data is cut where the
-    string ends (one seed's organization name carried the JSON that followed).
-  - **W1:** Wikidata subsidiary statements with an end date are ignored (a
-    majority stake sold years ago still made a former subsidiary owned).
-  - **N1d:** the SEC name without "Holdings" or "Group", and a label made of
-    the SEC name plus a generic word ("reit"), name the organization.
+  - **W2:** an O= crt.sh search that reaches its row limit is asked again
+    by expiry year (sourcecache's window parameters), with open-ended first
+    and last windows, splitting years still at the limit; merged by
+    certificate id. The largest organizations lose a different slice each run.
+  - **N5:** a seed whose DNS flattens CNAMEs (Cloudflare) no longer shows
+    "www CNAME to the seed": nameservers under the seed plus a
+    brand-protection registrar match should still be owned.
+  - **R13b:** when the registry delegates to a subset of the zone's own apex
+    NS set, compare against the apex set (seed and candidates).
+  - **F4:** a registrant that is a predecessor (former name) of the
+    organization is not another owner.
+  - **N4:** when no organization name fits the seed's label, a homepage
+    copyright holder that fits it well is added.
   - **B3:** a Brazilian (.br) registrant that is a local subsidiary under
     another name is not another owner (now visible through the source cache).
   - **P2:** the brand's plural or singular as a .com.

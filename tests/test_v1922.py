@@ -78,7 +78,7 @@ def test_registrant_whose_ticker_is_the_label_and_name_starts_with_it():
 def test_a_ticker_alone_or_a_short_label_is_not_enough():
     assert registrant_for_domain(TICKERS, "zdp.com") == ""  # ticker ZDP, but the name does not start with "zdp"
     assert registrant_for_domain(TICKERS, "qx.com") == ""   # two letters
-    assert registrant_for_domain(TICKERS, "taskhive.com") == ""  # a partial name
+    assert registrant_for_domain(TICKERS, "zyntaradata.com") == ""  # a partial name
 
 
 def test_two_registrants_matching_is_no_answer():

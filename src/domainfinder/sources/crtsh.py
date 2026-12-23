@@ -119,12 +119,17 @@ async def crtsh_json(http: Http, params: dict[str, str], timeout: float) -> CtRo
     return web
 
 
+# 50,000 database rows can run past 20 MB (one organization: 20.1 MB); a cut answer does not parse.
+CT_MAX_BYTES = 200_000_000
+
+
 async def _crtsh_via_source_cache(http: Http, params: dict[str, str], db) -> CtRows | None:
     """The database search through the shared cache, which runs it with our row limit (its ``limit``
     extension), keeps the answer, merges earlier cut-off answers and stands in with an earlier one
     when the database fails; the web API's answer (``X-Crtsh-Route: web``) is cut off at 10,000."""
     r = await http.get(CRTSH, params={**params, "output": "json", "limit": str(db.limit)},
-                       timeout=(db.search_timeout or 300) + 60, retries=1, store=False, valid=json_answer)
+                       timeout=(db.search_timeout or 300) + 60, retries=1, store=False, valid=json_answer,
+                       max_bytes=CT_MAX_BYTES)
     if not r.ok or not json_answer(r):
         log.info("crt.sh %s through the source cache: %s", describe(params), r.status or r.error)
         return None

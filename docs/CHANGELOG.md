@@ -5,6 +5,52 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.28 — 2026-12-23
+
+Full re-run of all 398 companies, through the shared source cache and, from
+company 143 on, with no cache of domainfinder's own; a follow-up re-run of 14
+companies on the final code. Owned on the 398: 65,938 → 68,870. Every owned
+domain that dropped was traced: crt.sh's row-limited answers to the largest
+organizations, a seed's DNS moving to a provider that flattens CNAMEs, a
+registry delegating to fewer nameservers than the zone lists, an expired
+certificate that named the organization, businesses sold, and HackerTarget's
+500-domain lists. Each has a candidate rule for the next batch where one
+applies.
+
+### Added
+- **The shared source cache is found by default.** With no proxy setting,
+  domainfinder asks sourcecache's discovery address
+  (`http://127.0.0.1:8099/discover`) and uses its proxy, web port, DNS
+  listener and CA; nothing there means direct, as before.
+  `--no-source-cache` / `DOMAINFINDER_SOURCE_CACHE=off` opts out.
+- **`--fresh`** (`DOMAINFINDER_FRESH=1`): the shared cache fetches again every
+  answer it stored before the run started, once per run, for an
+  organization that just changed.
+- **No cache of our own behind the shared cache**: with
+  `DOMAINFINDER_SOURCE_PROXY` and `DOMAINFINDER_WEB_PROXY` set, the cache
+  file is off unless `DOMAINFINDER_CACHE=1`.
+- **A company no longer in SEC's ticker list** (taken private, deregistered,
+  or replaced by a new holding company that has filed no 10-K yet) is found
+  by SEC's company search, and its last Exhibit 21 is used.
+
+### Fixed
+- **A copyright notice inside a page's JSON data** ends where the string
+  does (one seed's organization name carried the JSON that followed it).
+- **The SEC name without "Holdings"/"Group"**, or a label made of the SEC
+  name plus a generic word ("reit"), names the organization, when nothing
+  matches exactly.
+- **A registrar's RDAP 404** for a domain its registry lists is never kept
+  (one registrar's bad evening had been replayed for a day).
+- **A registry that links the registrar's RDAP base** (.sg) gets
+  `domain/<name>` appended: every .sg domain at one registrar had lacked
+  registrar data.
+- **A registrar RDAP server on a local address** (127.0.0.1, private ranges)
+  is never asked.
+- **During a registrar's back-off**, the shared cache's stored answer is read
+  (only-if-cached), as our own cache's was.
+- **crt.sh answers through the shared cache up to 200 MB** (50,000 rows ran
+  past the 20 MB read limit for two organizations).
+
 ## 1.9.27 — 2026-12-21
 
 Full re-run of all 398 companies through the shared cache: owned on the 220

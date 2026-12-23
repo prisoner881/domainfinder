@@ -270,3 +270,123 @@ async def test_a_database_answer_cut_at_the_caches_lighter_limit_is_flagged():
         crtsh_db.CURRENT.reset(t1)
         source_proxy.CURRENT.reset(t2)
     assert rows.cap == 10_000 and rows.truncated
+
+
+def test_no_cache_of_our_own_behind_the_shared_cache(monkeypatch):
+    from domainfinder.config import Settings
+
+    monkeypatch.setenv("DOMAINFINDER_SOURCE_PROXY", "http://127.0.0.1:3128")
+    monkeypatch.setenv("DOMAINFINDER_WEB_PROXY", "http://127.0.0.1:3129")
+    monkeypatch.delenv("DOMAINFINDER_CACHE", raising=False)
+    assert Settings.from_env(load_dotenv_file=False).use_cache is False
+    monkeypatch.setenv("DOMAINFINDER_CACHE", "1")
+    assert Settings.from_env(load_dotenv_file=False).use_cache is True
+    monkeypatch.setenv("DOMAINFINDER_WEB_PROXY", "")
+    monkeypatch.delenv("DOMAINFINDER_CACHE")
+    assert Settings.from_env(load_dotenv_file=False).use_cache is True
+    monkeypatch.setenv("DOMAINFINDER_CACHE", "")  # as in .env.example: the default
+    assert Settings.from_env(load_dotenv_file=False).use_cache is True
+
+
+async def test_a_back_off_reads_the_shared_caches_stored_answer_only():
+    asked = []
+
+    def answer(r):
+        asked.append(r.headers.get("cache-control"))
+        return httpx.Response(200, json={"objectClassName": "domain"},
+                              headers={"X-Source-Cache": "STALE", "Age": "1800000"})
+
+    http, seen = wired(answer)
+    r = await http.peek_shared("https://rdap.registrar.example/domain/zyntara.com")
+    assert r is not None and r.stale_age > 0 and asked == ["only-if-cached"]
+    http2, _ = wired(lambda r: httpx.Response(504, headers={"X-Source-Cache": "NOT-CACHED"}))
+    assert await http2.peek_shared("https://rdap.registrar.example/domain/zyntara.com") is None
+
+
+async def test_fresh_runs_ask_the_cache_for_answers_newer_than_their_start(monkeypatch):
+    import asyncio
+    import struct
+
+    from domainfinder.http import Http
+
+    http = Http(source_proxy="http://127.0.0.1:3128", web_proxy="http://127.0.0.1:3129", fresh_after=1700000000.5)
+    assert http._source.headers[source_proxy.FRESH_HEADER] == "1700000000.500"
+    assert http._web.headers[source_proxy.FRESH_HEADER] == "1700000000.500"
+    plain = Http(source_proxy="http://127.0.0.1:3128")
+    assert source_proxy.FRESH_HEADER not in plain._source.headers
+    t = source_proxy.FRESH_AFTER.set(1700000000.5)
+    try:
+        opt = source_proxy.fresh_option()
+        assert opt.otype == 65432 and struct.unpack("!Q", opt.data)[0] == 1700000000500
+        written = []
+
+        class W:
+            def write(self, b):
+                written.append(b)
+
+            async def drain(self):
+                pass
+
+            def close(self):
+                pass
+
+        class R:
+            async def readuntil(self, sep):
+                return b"HTTP/1.1 200 OK\r\n\r\n"
+
+        async def fake_open(host, port):
+            return R(), W()
+
+        monkeypatch.setattr(asyncio, "open_connection", fake_open)
+        tc = source_proxy.CURRENT.set("http://127.0.0.1:3128")
+        try:
+            await source_proxy.open_whois("whois.example")
+        finally:
+            source_proxy.CURRENT.reset(tc)
+        assert b"X-Source-Cache-Fresh-After: 1700000000.500" in written[0]
+    finally:
+        source_proxy.FRESH_AFTER.reset(t)
+    assert source_proxy.fresh_option() is None
+    for h in (http, plain):
+        await h.aclose()
+
+
+def test_a_source_cache_on_this_machine_is_found_and_used(monkeypatch, tmp_path):
+    import io
+    import json
+    import urllib.request
+
+    from domainfinder import config
+
+    found = {"proxy": "http://127.0.0.1:3128", "web": "http://127.0.0.1:3129", "dns": ["127.0.0.2:53"],
+             "ca_pem": "-----BEGIN CERTIFICATE-----\nX\n-----END CERTIFICATE-----\n"}
+    monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout: io.BytesIO(json.dumps(found).encode()))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    for n in config.PROXY_SETTINGS + ("DOMAINFINDER_SOURCE_CA",):
+        monkeypatch.delenv(n, raising=False)
+    monkeypatch.setenv("DOMAINFINDER_SOURCE_CACHE", "off")
+    assert config.discover_source_cache() is False  # opted out
+    monkeypatch.delenv("DOMAINFINDER_SOURCE_CACHE")
+    s = config.Settings.from_env(load_dotenv_file=False)
+    assert s.source_proxy == "http://127.0.0.1:3128" and s.web_proxy == "http://127.0.0.1:3129"
+    assert s.dns_server == "127.0.0.2:53" and s.nameserver_proxy == "127.0.0.2:53"
+    assert open(s.source_ca).read() == found["ca_pem"] and s.use_cache is False
+    monkeypatch.setenv("DOMAINFINDER_SOURCE_PROXY", "http://10.0.0.9:3128")  # given by hand: wins
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: (_ for _ in ()).throw(AssertionError("asked")))
+    assert config.discover_source_cache() is False
+
+
+def test_nothing_at_the_discovery_address_means_direct(monkeypatch):
+    import urllib.request
+
+    from domainfinder import config
+
+    def refuse(url, timeout):
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    for n in config.PROXY_SETTINGS:
+        monkeypatch.delenv(n, raising=False)
+    monkeypatch.delenv("DOMAINFINDER_SOURCE_CACHE")
+    assert config.discover_source_cache() is False
+    assert config.Settings.from_env(load_dotenv_file=False).source_proxy == ""

@@ -200,7 +200,7 @@ DOMAINFINDER_DNS_SERVER=127.0.0.2
 DOMAINFINDER_NAMESERVER_PROXY=127.0.0.2
 ```
 
-Lookups at public sources, WHOIS and DNS then go through it, and so do crt.sh's database searches: sourcecache runs them with domainfinder's row limit (`DOMAINFINDER_CRTSH_DB_LIMIT`) instead of a connection of domainfinder's own to port 5432. With `DOMAINFINDER_WEB_PROXY` (sourcecache's web port), the candidates' web pages go through it too: it keeps them for 30 days and stands in with a copy up to 7 days old for a bot check or a site that does not answer, so domainfinder keeps no pages of its own. With `DOMAINFINDER_NAMESERVER_PROXY` (its DNS listener, sourcecache 0.14.0), the questions put to a domain's own or its registry's nameservers go through it too: it asks the server itself, from its own addresses, and keeps the reply. TLS certificates stay direct. Don't set `HTTPS_PROXY` for this: it applies to everything. With all five set, run with `--no-cache`: sourcecache keeps every answer and gives an expired one when a fresh lookup fails, which is what domainfinder's own cache was for. The run's notes say how many requests the source cache answered.
+Lookups at public sources, WHOIS and DNS then go through it, and so do crt.sh's database searches: sourcecache runs them with domainfinder's row limit (`DOMAINFINDER_CRTSH_DB_LIMIT`) instead of a connection of domainfinder's own to port 5432. With `DOMAINFINDER_WEB_PROXY` (sourcecache's web port), the candidates' web pages go through it too: it keeps them for 30 days and stands in with a copy up to 7 days old for a bot check or a site that does not answer, so domainfinder keeps no pages of its own. With `DOMAINFINDER_NAMESERVER_PROXY` (its DNS listener, sourcecache 0.14.0), the questions put to a domain's own or its registry's nameservers go through it too: it asks the server itself, from its own addresses, and keeps the reply. TLS certificates stay direct. Don't set `HTTPS_PROXY` for this: it applies to everything. Without any of these set, domainfinder asks sourcecache's discovery address (`http://127.0.0.1:8099/discover`) at start-up and uses what it names; when nothing answers there it goes direct (`--no-source-cache` or `DOMAINFINDER_SOURCE_CACHE=off` skips the check). With `DOMAINFINDER_SOURCE_PROXY` and `DOMAINFINDER_WEB_PROXY` set, domainfinder keeps no cache of its own (`DOMAINFINDER_CACHE=1` brings it back): sourcecache keeps every answer and gives an expired one when a fresh lookup fails. `--fresh` (or `DOMAINFINDER_FRESH=1`) asks it to fetch again everything it stored before the run started, for an organization that just changed; each answer is fetched again once per run. The run's notes say how many requests the source cache answered.
 
 ### 2. Candidate sources
 
@@ -350,6 +350,10 @@ Every setting is optional. Set it in the environment or in `.env` (copy `.env.ex
 | `DOMAINFINDER_WEB_PROXY` | (none) | | The shared cache's web port for the candidates' web pages, e.g. `http://127.0.0.1:3129` |
 | `DOMAINFINDER_DNS_SERVER` | (none) | | Resolver to ask instead of the system's (IP or IP:port), e.g. the shared cache's DNS listener |
 | `DOMAINFINDER_NAMESERVER_PROXY` | (none) | | The shared cache's DNS listener (IP or IP:port) for the questions put to a domain's own and its registry's nameservers |
+| `DOMAINFINDER_SOURCE_CACHE` | on | `--no-source-cache` | `off`: do not look for a shared source cache on this machine (sourcecache's discovery address, 127.0.0.1:8099) |
+| `DOMAINFINDER_FRESH` | 0 | `--no-source-cache` | Do not use a shared source cache found on this machine; go direct |
+| `--fresh` | Through the shared source cache: fetch again every answer stored before this run |
+| `DOMAINFINDER_CACHE` | 1, or 0 when `DOMAINFINDER_SOURCE_PROXY` and `DOMAINFINDER_WEB_PROXY` are set | `--no-cache` | Keep a cache file of our own; behind the shared source cache, which keeps every answer, it is off unless set to 1 |
 | `DOMAINFINDER_CACHE_DIR` | current directory | | Where the cache file is kept |
 | `DOMAINFINDER_CACHE_TTL_HOURS` | 720 | `--cache-ttl` | How long cached answers are reused, in hours |
 | `DOMAINFINDER_CACHE_MAX_STALE_DAYS` | 30 | | How long expired answers are kept for when a fresh lookup fails |
@@ -376,6 +380,7 @@ Options without a variable:
 | `--max-candidates N` | Verify at most this many candidates (default 10000) |
 | `--no-tls` | Skip live certificate checks |
 | `--no-cache` | Neither read nor write the cache |
+| `--fresh` | Through the shared source cache: fetch again every answer it stored before this run (once per run); for an organization that just changed (bought, sold, a new registrar) |
 | `--debug`, `--version`, `--help` | Debug logging; the version; all options |
 
 ## Adding paid keys

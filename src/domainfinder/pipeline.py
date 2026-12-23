@@ -193,8 +193,11 @@ async def run(
     seed = registrable(seed) or seed
     cache = Cache(settings.cache_dir / CACHE_FILE, settings.cache_ttl_hours * 3600, enabled=settings.use_cache,
                   max_stale=max(0, settings.cache_max_stale_days) * 86400)
+    import time as _time
+
+    fresh_after = _time.time() if settings.fresh and (settings.source_proxy or settings.web_proxy) else 0.0
     http = Http(cache=cache, timeout=settings.http_timeout, source_proxy=settings.source_proxy,
-                source_ca=settings.source_ca, web_proxy=settings.web_proxy)
+                source_ca=settings.source_ca, web_proxy=settings.web_proxy, fresh_after=fresh_after)
     if settings.hackertarget_cache_only:
         http.cache_only = ("https://api.hackertarget.com/",)
     resolver = Resolver(http, cache=cache, mode=settings.dns_mode, server=settings.dns_server,
@@ -209,6 +212,9 @@ async def run(
 
     token = CURRENT.set(db)
     stoken = SOURCE_PROXY.set(settings.source_proxy)
+    from .source_proxy import FRESH_AFTER
+
+    ftoken = FRESH_AFTER.set(fresh_after)
     ptoken = PROVIDER.set(None)  # decided once the seed's organization is known
     try:
         return await _run(seed, supplied, settings, collectors, user_orgs or [], extra_brands or [], only_sources,
@@ -218,6 +224,7 @@ async def run(
         PROVIDER.reset(ptoken)
         CURRENT.reset(token)
         SOURCE_PROXY.reset(stoken)
+        FRESH_AFTER.reset(ftoken)
         if db is not None:
             await db.aclose()
         await http.aclose()

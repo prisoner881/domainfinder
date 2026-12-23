@@ -63,6 +63,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-crtsh-db", action="store_true",
                    help="query crt.sh through its web API only (default: its public database first, port 5432)")
     p.add_argument("--no-cache", action="store_true", help="ignore and do not write the on-disk cache")
+    p.add_argument("--no-source-cache", action="store_true",
+                   help="do not use a shared source cache found on this machine (sourcecache); go direct")
+    p.add_argument("--fresh", action="store_true",
+                   help="through the shared source cache: fetch again every answer stored before this run")
     p.add_argument("--cache-ttl", type=int, help="how long cached answers are reused, in hours (default 720 = 30 days)")
     p.add_argument("--idn", choices=["unicode", "punycode"],
                    help="write internationalized domains readably (unicode, default) or in ASCII/Punycode; "
@@ -94,6 +98,10 @@ def main(argv: list[str] | None = None) -> int:
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
 
+    if args.no_source_cache:
+        import os
+
+        os.environ["DOMAINFINDER_SOURCE_CACHE"] = "off"
     settings = Settings.from_env()
     if args.high_threshold is not None:
         settings.high_threshold = args.high_threshold
@@ -121,6 +129,8 @@ def main(argv: list[str] | None = None) -> int:
         settings.whoisxml_search = args.whoisxml_search
     if args.no_cache:
         settings.use_cache = False
+    if args.fresh:
+        settings.fresh = True
     if args.cache_ttl is not None:
         settings.cache_ttl_hours = args.cache_ttl
     if args.idn:

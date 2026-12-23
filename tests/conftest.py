@@ -18,6 +18,7 @@ def no_network(monkeypatch):
     for name in ("DOMAINFINDER_SOURCE_PROXY", "DOMAINFINDER_SOURCE_CA", "DOMAINFINDER_WEB_PROXY",
                  "DOMAINFINDER_DNS_SERVER", "DOMAINFINDER_NAMESERVER_PROXY"):
         monkeypatch.setenv(name, "")
+    monkeypatch.setenv("DOMAINFINDER_SOURCE_CACHE", "off")  # no discovery of a cache on this machine
 
     # psycopg's binary driver connects from C, past the socket guard above.
     async def no_db(self):

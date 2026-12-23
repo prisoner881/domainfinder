@@ -31,6 +31,22 @@ from urllib.parse import urlsplit
 
 # The proxy's URL during a run ("" = none), for the WHOIS connections, which have no client object.
 CURRENT: contextvars.ContextVar[str] = contextvars.ContextVar("source_proxy", default="")
+# --fresh: the run's start (Unix seconds); the cache fetches again what it stored before it. 0 = off.
+FRESH_AFTER: contextvars.ContextVar[float] = contextvars.ContextVar("source_fresh_after", default=0.0)
+FRESH_HEADER = "X-Source-Cache-Fresh-After"
+FRESH_OPTION = 65432  # EDNS option: 8 bytes, big-endian Unix milliseconds
+
+
+def fresh_option():
+    """The EDNS option that asks the cache's DNS listener for answers newer than the run's start, or None."""
+    after = FRESH_AFTER.get()
+    if not after:
+        return None
+    import struct
+
+    import dns.edns
+
+    return dns.edns.GenericOption(FRESH_OPTION, struct.pack("!Q", int(after * 1000)))
 
 
 def host_port(url: str) -> tuple[str, int]:
@@ -68,7 +84,8 @@ async def open_whois(server: str) -> tuple[asyncio.StreamReader, asyncio.StreamW
         return await asyncio.open_connection(server, 43)
     reader, writer = await asyncio.open_connection(*host_port(proxy))
     try:
-        writer.write(f"CONNECT {server}:43 HTTP/1.1\r\nHost: {server}:43\r\n\r\n".encode())
+        fresh = f"{FRESH_HEADER}: {FRESH_AFTER.get():.3f}\r\n" if FRESH_AFTER.get() else ""
+        writer.write(f"CONNECT {server}:43 HTTP/1.1\r\nHost: {server}:43\r\n{fresh}\r\n".encode())
         await writer.drain()
         head = await reader.readuntil(b"\r\n\r\n")
         if head.split(None, 2)[1:2] != [b"200"]:
