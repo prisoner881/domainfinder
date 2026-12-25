@@ -22,7 +22,7 @@ from .entra import domain_tenant
 from .http import Http
 from .models import Candidate, Classification, Fingerprint, Result
 from .orgnames import any_match as any_match_name
-from .orgnames import is_meaningful, same_org
+from .orgnames import brand_fit, is_meaningful, same_org
 from .provider import CURRENT as PROVIDER
 from .provider import detect as provider_detect
 from .rootcheck import RootCheck, check_root
@@ -70,6 +70,13 @@ class RunReport:
         return sorted(
             (r for r in self.results if r.classification is cls), key=lambda r: (-r.score, r.domain)
         )
+
+
+def _cap_order(c: Candidate) -> tuple:
+    if set(c.sources) == {"crtsh-org"}:
+        m = re.search(r"latest expiry (\d{4}-\d{2}-\d{2})", c.sources["crtsh-org"])
+        return (1, "".join(chr(255 - ord(ch)) for ch in (m.group(1) if m else "0000-00-00")), c.domain)
+    return (0, _priority(c))
 
 
 def _priority(c: Candidate) -> tuple:
@@ -149,6 +156,16 @@ COPYRIGHT_LEGAL_FORMS = {
     "gmbh", "ag", "kg", "sa", "sas", "sarl", "srl", "spa", "bv", "nv", "plc", "pty", "pte", "oy", "oyj",
     "ab", "asa", "aps", "kk", "ltda", "lda", "bhd", "tbk",
 }
+
+
+LABEL_LEGAL_TAIL = re.compile(r"(?:corp|inc|co|llc|ltd|group|holdings|hq|usa)$")
+
+
+def label_fit(name: str, brand: str) -> int:
+    """brand_fit, also against the label without a trailing legal form
+    ('zyntaracorp' read as 'zyntara', which 'Zyntara Corporation' fits)."""
+    core = LABEL_LEGAL_TAIL.sub("", brand)
+    return max(brand_fit(name, brand), brand_fit(name, core) if len(core) >= 3 and core != brand else 0)
 
 
 def copyright_holder(seed_fp: Fingerprint, brand: str) -> str:
@@ -289,6 +306,17 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
             org_names.append(held)
             copyright_note = (f"organization: {held!r} from the homepage copyright notice "
                               "(no certificate or registration names one)")
+    elif not user_orgs and max(label_fit(n, brand) for n in org_names) < 4:
+        # No name found is exactly the seed's label (a subsidiary that registered
+        # it, once the certificate naming the company expired): the homepage's
+        # copyright holder joins them when it fits the label better than all of them.
+        held = copyright_holder(seed_fp, brand)
+        best = max(label_fit(n, brand) for n in org_names)
+        if held and label_fit(held, brand) >= 3 and label_fit(held, brand) > best \
+                and not any(same_org(held, n) for n in org_names):
+            org_names.append(held)
+            copyright_note = (f"organization: {held!r} from the homepage copyright notice "
+                              "(it fits the domain better than the other names)")
     if not org_names and settings.sec_user_agent:
         # Nothing on the seed names its organization (a bot check in front of
         # the homepage, a private registration): a US registrant whose SEC
@@ -429,6 +457,10 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
     if len(cands) > max_candidates:
         given = [c for c in cands if {"manual", "import", "root-check", "attested"} & set(c.sources)]
         found = [c for c in cands if not {"manual", "import", "root-check", "attested"} & set(c.sources)]
+        # Past the cap, the candidates only certificate names brought (thousands, once
+        # crt.sh is searched in windows) go last, newest certificate first: the small,
+        # strong sources (ccTLD sweep, homepage links, SEC, nameserver lists) are never cut.
+        found.sort(key=_cap_order)
         keep = max(0, max_candidates - len(given))
         ctx.notes.append(f"verifying {len(given)} given/imported + the first {keep} of {len(found)} discovered "
                          f"candidates (--max-candidates)")
@@ -445,7 +477,7 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
                 # TLS): the comparisons that use it are DNS, mail and network.
                 light = c.domain in attested_set and len(attested_set) > ATTESTED_FULL_LIMIT
                 fp = await fingerprint(c.domain, collectors, web=not light)
-                if ns_partial(fp.ns, seed_fp.ns, seed_delegation):
+                if ns_partial(fp.ns, seed_fp.ns, seed_delegation) or soa_on_seed_ns(fp, seed_fp):
                     await refresh_ns(fp, collectors.resolver, ns_stats)
             except Exception as e:
                 log.exception("fingerprint %s failed", c.domain)
@@ -737,6 +769,15 @@ def ns_partial(ns: list[str], seed_ns: list[str], seed_delegation: list[str] = (
     return bool(a & d) and a != b
 
 
+def soa_on_seed_ns(fp: Fingerprint, seed_fp: Fingerprint) -> bool:
+    """The domain's NS answer shares nothing with the seed's, but its zone names
+    one of the seed's nameservers as its primary (SOA mname): the resolver
+    probably gave the registry's delegation, not the zone's own set."""
+    mname = (fp.soa_mname or "").lower().rstrip(".")
+    seed = {h.lower().rstrip(".") for h in seed_fp.ns}
+    return bool(mname) and mname in seed and not (set(fp.ns) & set(seed_fp.ns))
+
+
 async def refresh_ns(fp: Fingerprint, resolver, stats: dict[str, int] | None = None) -> None:
     """Replace a resolver's NS answer with the set the domain's own
     nameservers publish, when one of them answers authoritatively."""
@@ -750,6 +791,10 @@ async def refresh_ns(fp: Fingerprint, resolver, stats: dict[str, int] | None = N
         return
     if stats is not None:
         stats["checked"] = stats.get("checked", 0) + 1
+    if ans.status == "ok" and ans.records and set(ans.records) < set(fp.ns):
+        # Some of the domain's servers publish only part of the set the others
+        # do (a secondary answering with itself alone): the fuller set stays.
+        return
     if ans.status == "ok" and ans.records and sorted(set(ans.records)) != sorted(set(fp.ns)):
         log.debug("NS of %s: resolver said %s, its nameservers say %s", fp.domain, fp.ns, ans.records)
         fp.ns = sorted(set(ans.records))

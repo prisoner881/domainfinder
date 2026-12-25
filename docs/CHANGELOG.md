@@ -5,6 +5,60 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.29 — 2026-12-25
+
+Full re-run of all 398 companies with two workers, then follow-up re-runs of
+22 companies on the final code. Owned on the 398: 68,870 → 70,470. For the
+first time each change was also scored against labelled domains (owned, not
+owned, review is fine), including 196 changes checked by hand at random:
+171 changes right, 21 wrong. 13 of the wrong ones are one marketing-mail
+provider's customers' sending domains, which the maintainer ruled not owned
+during the run (a rule for 1.9.30); the other 8 are known misses with
+candidate rules. One insurer's reverse-IP finds still swing between runs
+(two web servers each hold half its sites); the fix is measured and comes in
+1.9.30.
+
+### Added
+- **crt.sh name searches past the row limit are asked again in expiry
+  windows** (through the shared source cache's `not_after` window
+  parameters): every partition-aligned window first, newest first, then
+  windows still cut off are halved while the halves bring new domains, up to
+  48 windows a search. Windowed searches never fall back to older answers.
+  The run notes name windows that got no answer and windows left unasked.
+- **Past the candidate cap, certificate-only finds go last**, newest
+  expiry first, so domains found by other sources are verified first.
+- **A homepage copyright holder that fits the seed's label** better than
+  every organization name found (a subsidiary registered the seed, the
+  certificate naming the company expired) joins the organization names.
+- **`own_dns_brand`:** on nameservers under the seed's own domain (its own
+  DNS, not a provider's), carrying its brand or linked from its homepage,
+  with nothing against it but a redirect to another domain carrying the
+  brand: owned. Not for a seed that hosts others.
+- **`public_body_zone`:** a name under a zone only schools, libraries or
+  community colleges hold (`sch.uk`, `k12.<state>.us`, `lib.<state>.us`,
+  `cc.<state>.us`) is rejected for a seed that is not a government or
+  education body, unless its registrant is the organization: a customer
+  whose DNS the organization runs, or a public body sharing its place name.
+- **`DOMAINFINDER_RATE_SHARE`:** when several runs share one machine and
+  one set of registries, each takes this share of the registrar RDAP and
+  WHOIS pace.
+
+### Fixed
+- **Registry delegation to a subset of the zone's own nameservers:** the
+  zone's fuller set is kept, so nameserver-set matches no longer drop at
+  random.
+- **Copyright years after a holder's name** ("Example Corporation, 2026")
+  are cut off.
+- **SEC company search tries the name as written first**, then the search
+  form (a name changed by the search form found the wrong registrant).
+- **An RDAP server's HTML 404 page** is a failed lookup, not "not
+  registered" (one ccTLD registry answered every name that way), so the
+  WHOIS fallback runs.
+- **Public bodies that share a company's name are separate bodies**: "school
+  district", "public schools", "school board", "ISD", "county", "public
+  library", "library district" and "township" after the organization's name,
+  like "credit union" and "employees" before.
+
 ## 1.9.28 — 2026-12-23
 
 Full re-run of all 398 companies, through the shared source cache and, from

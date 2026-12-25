@@ -223,9 +223,12 @@ class EdgarSource(Source):
         """A company that filed 10-Ks but is no longer in SEC's ticker list (taken
         private, deregistered, delisted): SEC's company search names one company
         with the organization's name, and its last Exhibit 21 still applies."""
-        for name in ctx.org_names[:2]:
+        tries = []
+        for name in ctx.org_names[:2]:  # as written first ('Warner Bros. Discovery, Inc.'), then SEC's form
+            tries += [(name, name)] + ([(name, search_form(name))] if search_form(name) != name else [])
+        for name, query in tries:
             r = await ctx.http.get(COMPANY_SEARCH, headers=hdr, ttl=TTL,
-                                   params={"action": "getcompany", "company": search_form(name), "type": "10-K",
+                                   params={"action": "getcompany", "company": query, "type": "10-K",
                                            "owner": "include", "count": "10", "output": "atom"})
             if not r.ok:
                 continue

@@ -1,6 +1,6 @@
 # domainfinder: project handoff
 
-As of 2026-12-23 (release 1.9.28). This document is for whoever picks up
+As of 2026-12-25 (release 1.9.29). This document is for whoever picks up
 development next: a new Claude Code session, a cloud session or a person. Read
 it once in full, then use it as a reference alongside [README.md](README.md)
 (behavior) and [CHANGELOG.md](CHANGELOG.md) (every change).
@@ -18,7 +18,7 @@ repository on the maintainer's machine.
 |---|---|
 | What | **domainfinder**: a Python CLI. Give it one root domain, and it lists the other domains the same organization owns or operates, each with a score and its evidence. |
 | Repository | `prisoner881/domainfinder`, public, MIT license. Changes go straight to `main`. |
-| Released version | 1.9.28 |
+| Released version | 1.9.29 |
 | Language / deps | Python ≥ 3.11: httpx, dnspython, tldextract, cryptography, rich, python-dotenv, idna, psycopg (crt.sh's public database). Dev: pytest, respx. |
 | Size | About 9,300 lines in `src/`; more than 500 offline tests |
 | Current activity | The NAICS expansion: 15 more companies in each of the 20 sectors, each audited against researched ground truth; every proposed rule is re-run over all prior companies before release (section 8). The first validation run (~100 companies) is complete (section 7). |
@@ -38,10 +38,22 @@ repository on the maintainer's machine.
 - **No company-specific tuning.** Every fix is a general rule, measured across
   the whole validation corpus for side effects before release. A fix that helps
   one company but costs others genuine domains is rejected.
-- **"Operated by the organization" counts as owned.** For example, building
-  sites a real-estate services firm runs for its clients, practice and
-  franchise sites a distributor runs, or a hotel brand's site run by its hotel
-  group.
+- **Owned means owned and operated by the organization itself** (maintainer,
+  2026-12-24, replacing the earlier "operated by" rule). Affiliates,
+  practices, franchises, and client buildings or properties are
+  independently owned and are **not** owned, even when the organization runs
+  their DNS, mail, hosting or certificates; where firm evidence cannot be
+  established, they go to *needs review*. A customer of a telecom, hosting or
+  marketing-mail provider is rejected once shown to be a customer's. But
+  "don't overcorrect": a domain moves only on a positive sign that it is
+  someone else's, never on a hidden registrant, a missing notice or a
+  building-like name alone. 1.9.29 rejects the clearest case (names under
+  school, library and community-college zones); the affiliate and
+  customer-domain rules come in 1.9.30, measured first.
+- **Judging results** (maintainer, 2026-12-24): missing an owned domain is
+  acceptable when the public evidence is very weak or contradictory; missing
+  obvious evidence for or against ownership is a bug. Every wrong result in
+  an audit is labelled one or the other, and the second kind must reach zero.
 - **Divested or spun-off businesses' domains stay owned while the seller still
   controls them** through live shared infrastructure (registration, mail
   tenant, DNS, certificates, IP space, CDN). Deliberate, and documented under
@@ -432,6 +444,14 @@ EOF
   predecessor; registrar RDAP: no 404s kept, base links completed, no local
   addresses, back-off reads the shared cache; crt.sh answers up to 200 MB;
   copyright notices in JSON.
+- **1.9.29:** crt.sh name searches past the row limit asked again in expiry
+  windows; past the candidate cap, certificate-only finds go last; a
+  copyright holder that fits the seed's label joins the organization names;
+  the registry's subset delegation compared with the zone's own set; own-DNS
+  brand rule (`own_dns_brand`); copyright years cut from names; SEC company
+  search as written first; `DOMAINFINDER_RATE_SHARE`; an RDAP server's HTML
+  404 is a failed lookup; public bodies sharing a company's name are separate;
+  names under school and library zones rejected (`public_body_zone`).
 
 ---
 
@@ -498,7 +518,7 @@ EOF
 
 ## 8. Open work
 
-1.9.28 is released. The NAICS expansion (below) is complete.
+1.9.29 is released. The NAICS expansion (below) is complete.
 
 ### NAICS expansion (started 2026-12-04)
 - **Method:** the maintainer asked for five more companies per NAICS sector,
@@ -534,24 +554,45 @@ EOF
   before release. Owned on the 168 companies of the 1.9.23 re-run: 27,393 →
   27,776. On the 183 of the 1.9.24 re-run: 33,279 → 33,502 (1.9.26). On
   the 220 of the 1.9.26 re-run: 36,438 → 37,286 (1.9.27). On all 398:
-  65,938 → 68,870 (1.9.28).
+  65,938 → 68,870 (1.9.28) → 70,470 (1.9.29).
+- **Scored against labelled domains (from 1.9.29):** the per-company research
+  notes were turned into a labelled list (owned / not owned / review is fine,
+  with reasons), kept privately; rows checked by hand count, rows seeded from
+  note prose are only leads. Each re-run is reported as changes right / wrong
+  / unknown beside the totals. 1.9.29 against 1.9.28: 171 right, 21 wrong
+  (13 of them one marketing-mail provider's customer domains, ruled
+  not owned on 2026-12-24 and handled in 1.9.30; the other 8 on the list
+  below), from a labelled set including 196 changes checked by hand at random.
 - **Control runs:** when a re-run loses domains and the cause is unclear, the
   released version is run on the same companies the same day. Only domains it
   still finds count against the new code.
 - **Candidates for the next batch** (not built):
-  - **W2:** an O= crt.sh search that reaches its row limit is asked again
-    by expiry year (sourcecache's window parameters), with open-ended first
-    and last windows, splitting years still at the limit; merged by
-    certificate id. The largest organizations lose a different slice each run.
-  - **N5:** a seed whose DNS flattens CNAMEs (Cloudflare) no longer shows
-    "www CNAME to the seed": nameservers under the seed plus a
-    brand-protection registrar match should still be owned.
-  - **R13b:** when the registry delegates to a subset of the zone's own apex
-    NS set, compare against the apex set (seed and candidates).
-  - **F4:** a registrant that is a predecessor (former name) of the
-    organization is not another owner.
-  - **N4:** when no organization name fits the seed's label, a homepage
-    copyright holder that fits it well is added.
+  - **AF1 (affiliates):** a site whose own copyright notice names another
+    business, with nothing tying its registration to the organization, goes
+    to review. Built and set aside; a dry run over the owned rows (pages
+    fetched; notice, no notice and no page counted per company) comes first.
+  - **SC1:** a marketing-mail provider's customers' sending domains, which
+    the provider registers, are rejected once shown to be a customer's
+    (the customer's brand in the name and on its mail); unclear ones review.
+  - **H5:** the second pass asks reverse IP for up to 4 of the owned
+    domains' own addresses, not 2 (a round-robin pair of web servers each
+    holds half the sites; tried on one insurer: exactly the union of two
+    runs, nothing new). Affects about 170 companies.
+  - **H6:** an organization's own DNS domain serving 500+ zones is not
+    "shared infrastructure"; use its (capped) list.
+  - **K2:** past the candidate cap, the second pass's finds (CSP, certificate
+    SANs) still get verified.
+  - **G2:** when GLEIF has several entities of the seed's name, pick the one
+    Wikidata or SEC ties to the seed's website; its former names feed the
+    name searches.
+  - **C6:** certificate-SAN expansion also from owned domains' current CT
+    certificates, not only the one a CDN edge serves today.
+  - **D7:** the seed's account-specific nameserver pair inside a mixed
+    delegation.
+  - **O2, A2, A3, T2, W3:** certificate org named by an owned domain's
+    certificate; acquisition names from CT when the live certificate has no
+    O=; the www address for the netblock when the root has none; TLS retry;
+    skip a retiring WHOIS server for the run.
   - **B3:** a Brazilian (.br) registrant that is a local subsidiary under
     another name is not another owner (now visible through the source cache).
   - **P2:** the brand's plural or singular as a .com.
@@ -668,8 +709,7 @@ EOF
 Continue the NAICS expansion (section 8): the remaining sectors, then the
 next batch of rules through a full re-run. After that, optional, only if the
 maintainer asks:
-1. Turn the per-company research notes into labelled domain lists and score
-   every run against them, so regressions and real-world drift show up
-   automatically.
+1. Keep growing the labelled domain lists (section 8): label every domain
+   whose result changes between runs.
 2. Backlog items above: design first, measured across the corpus.
 3. A new full validation pass on a future minor line.

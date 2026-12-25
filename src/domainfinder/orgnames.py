@@ -83,7 +83,10 @@ def same_org(a: str, b: str) -> bool:
 
 
 # Words after an organization's name that make the longer name a separate body.
-SEPARATE_BODIES = ("credit union", "fcu", "employees", "employee", "retirees", "alumni")
+SEPARATE_BODIES = ("credit union", "fcu", "employees", "employee", "retirees", "alumni",
+                   # public bodies that share a place name with a company
+                   "school district", "public schools", "school board", "independent school district",
+                   "isd", "county", "public library", "library district", "township")
 
 
 def any_match(name: str, names: list[str]) -> str | None:

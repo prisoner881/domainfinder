@@ -390,3 +390,74 @@ def test_nothing_at_the_discovery_address_means_direct(monkeypatch):
     monkeypatch.delenv("DOMAINFINDER_SOURCE_CACHE")
     assert config.discover_source_cache() is False
     assert config.Settings.from_env(load_dotenv_file=False).source_proxy == ""
+
+
+async def test_a_company_search_past_the_limit_is_asked_again_by_expiry_year(monkeypatch):
+    from domainfinder.sources import crtsh
+
+    asked = []
+
+    async def fake(http, params, timeout):
+        asked.append(params)
+        if "not_after_from" not in params and "not_after_to" not in params:
+            return crtsh.CtRows([{"id": 1, "result_count": 50_000}], "database", 50_000)
+        full = params.get("not_after_from") == "2020-01-01" and params.get("not_after_to") == "2021-01-01"
+        return crtsh.CtRows([{"id": len(asked), "result_count": 50_000 if full else 1}], "database", 50_000)
+
+    monkeypatch.setattr(crtsh, "crtsh_json", fake)
+    windows, cut = await crtsh.windowed_search(None, {"O": "Zyntara Corp"}, 60)
+    tried = [(p.get("not_after_from", ""), p.get("not_after_to", "")) for p in asked]
+    assert ("", "2014-01-01") in tried and tried[0][1] == ""  # every base window, newest first, open at both ends
+    assert ("2020-01-01", "2020-07-01") in tried and ("2020-07-01", "2021-01-01") in tried  # a full year split
+    assert cut == 0 and len(windows) == len(asked)
+
+
+def test_expiry_windows_for_current_certificates_start_this_year():
+    from datetime import date
+
+    from domainfinder.sources.crtsh import expiry_windows
+
+    w = expiry_windows(True, date(2026, 6, 1))
+    assert w[0] == ("2026-01-01", "2027-01-01") and w[1] == ("2027-01-01", "2027-04-01") and w[-1] == ("2030-01-01", "")
+    full = expiry_windows(False, date(2026, 6, 1))
+    assert full[0] == ("", "2014-01-01") and len(full) == 27  # crt.sh's partitions
+
+
+
+async def test_a_windowed_search_never_falls_back_to_the_web_api(monkeypatch):
+    from domainfinder.sources import crtsh, crtsh_db
+
+    async def no_answer(http, params, db):
+        return None
+
+    async def web(*a, **k):
+        raise AssertionError("asked the web API")
+
+    monkeypatch.setattr(crtsh, "_crtsh_via_source_cache", no_answer)
+    monkeypatch.setattr(crtsh, "_crtsh_web", web)
+    db = crtsh_db.CrtshDb(limit=50_000, search_timeout=300)
+    t1, t2 = crtsh_db.CURRENT.set(db), source_proxy.CURRENT.set("http://127.0.0.1:3128")
+    try:
+        http, _ = wired(lambda r: httpx.Response(504))
+        assert await crtsh.crtsh_json(http, {"O": "Zyntara Corp", "not_after_from": "2027-01-01"}, 60) is None
+    finally:
+        crtsh_db.CURRENT.reset(t1)
+        source_proxy.CURRENT.reset(t2)
+
+
+async def test_the_window_budget_never_leaves_out_the_newest_base_windows(monkeypatch):
+    from domainfinder.sources import crtsh
+
+    asked = []
+
+    async def fake(http, params, timeout):  # every window full, each with a domain of its own
+        asked.append((params.get("not_after_from", ""), params.get("not_after_to", "")))
+        return crtsh.CtRows([{"id": len(asked), "result_count": 50_000, "name_value": f"d{len(asked)}.example"}],
+                            "database", 50_000)
+
+    monkeypatch.setattr(crtsh, "crtsh_json", fake)
+    unasked = []
+    windows, cut = await crtsh.windowed_search(None, {"O": "Zyntara Corp"}, 60, [], unasked)
+    base = crtsh.expiry_windows(False)
+    assert all(w in asked for w in base)  # all 27 base windows asked, whatever the splitting
+    assert len(asked) <= crtsh.MAX_WINDOWS and unasked  # the budget ran out: what was left is reported

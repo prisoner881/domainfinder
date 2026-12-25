@@ -278,6 +278,13 @@ def registrar_answer(r) -> bool:
     return rdap_object(r, "domain", need_entities=True)
 
 
+def not_rdap_page(r) -> bool:
+    """An answer that is an HTML page, not RDAP JSON (RDAP 404s carry JSON or nothing)."""
+    ctype = (r.headers or {}).get("content-type", "").lower()
+    head = (r.text or "").lstrip()[:200].lower()
+    return "html" in ctype or head.startswith(("<!doctype html", "<html"))
+
+
 def domain_answer(r) -> bool:
     return rdap_object(r, "domain")
 
@@ -367,6 +374,11 @@ class RdapClient:
         base = await self.bootstrap.domain_base(domain)
         url = _join(base, f"domain/{domain}") if base else f"{RDAP_ORG}/domain/{domain}"
         r = await self.http.get_follow(url, headers=ACCEPT, ttl=RDAP_TTL, retries=2, valid=domain_answer)
+        if r.status == 404 and not_rdap_page(r):
+            # A web server's HTML error page in place of RDAP's answer (seen
+            # for a whole ccTLD at once) is a failed lookup, not "not found".
+            info.error = "RDAP unavailable (HTTP 404 web page, not an RDAP answer)"
+            return info
         if r.status == 404:
             info.error = "not found in RDAP"
             return info

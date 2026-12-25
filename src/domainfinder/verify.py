@@ -289,6 +289,19 @@ def government_suffix(domain: str) -> str:
     return sfx if sfx.split(".")[-1] in US_GOVERNMENT or GOV_SUFFIX.match(sfx) else ""
 
 
+# Public suffixes only public bodies hold: schools (sch.uk, k12.<state>.us,
+# private schools under pvt.k12.<state>.us), US public libraries and community
+# colleges. A company's domain is never under one.
+PUBLIC_BODY_ZONE = re.compile(r"(?:^|\.)(?:sch\.uk|k12\.[a-z]{2}\.us|lib\.[a-z]{2}\.us|cc\.[a-z]{2}\.us)$")
+
+
+def public_body_zone(domain: str) -> str:
+    """The domain's public suffix when only schools, libraries or community colleges hold it, or ""."""
+    from .domains import suffix
+    sfx = suffix(domain) or ""
+    return sfx if PUBLIC_BODY_ZONE.search(sfx) else ""
+
+
 def registered_years(fp: Fingerprint) -> float:
     """Years since the domain's registry registration date; 0 when unknown."""
     created = (fp.rdap.created if fp.rdap else "") or ""
@@ -1113,6 +1126,18 @@ class Scorer:
                                "it (a contractor's service there)"))
             return min(score, self.review - 1), Classification.REJECTED, status
 
+        zone = public_body_zone(fp.domain)
+        seed_d = self.seed.fp.domain
+        if zone and not (government_suffix(seed_d) or public_body_zone(seed_d) or seed_d.endswith(".edu")) and not any(
+                e.kind in ("rdap_org", "rdap_org_sub", "whois_org", "whois_email") and e.points > 0 for e in ev):
+            # A school's, library's or college's own zone: not a company's
+            # domain, whatever DNS or names it shares (a customer whose DNS
+            # the company runs, a body sharing its place name).
+            ev.append(Evidence("public_body_zone", Strength.INFO, 0,
+                               f"under .{zone}, which only schools, libraries or colleges hold; nothing registers it "
+                               "to the organization"))
+            return min(score, self.review - 1), Classification.REJECTED, status
+
         foreign = any(e.kind == "foreign_redirect" for e in ev) and flags["redirect_target"]
         if (flags["different_org"] or foreign) and self._provider_seed() and any(
                 e.kind in PROVIDER_KINDS and e.points > 0 for e in ev) and not any(
@@ -1302,6 +1327,21 @@ class Scorer:
             # and a short brand must be the whole name ('zdp' is in 'zdpx').
             ev.append(Evidence("brand_network", Strength.STRONG, self.high - score,
                                "the organization's brand, served from the organization's own network"))
+            return self.high, Classification.OWNED, status
+        brand_here = self._brand_in(fp.domain)
+        negatives = [e for e in ev if e.strength is Strength.NEGATIVE]
+        if score < self.high and flags.get("ns_domain") == self.seed.fp.domain and not self._provider_seed() and \
+                (brand_here or any(e.kind == "seed_link" for e in ev)) and \
+                all(e.kind == "foreign_redirect" and any(b in e.detail.lower() for b in self.seed.brand_labels if b)
+                    for e in negatives):
+            # Delegated to nameservers under the seed's own domain (its own DNS,
+            # not a provider's) and carrying its brand or linked from its
+            # homepage: the organization runs it. A redirect to another domain
+            # carrying the brand is no evidence against that. (A seed whose DNS
+            # flattens CNAMEs loses its 'www CNAME to the seed' evidence.)
+            ev.append(Evidence("own_dns_brand", Strength.STRONG, self.high - score,
+                               "on the organization's own nameservers, under its own domain, and "
+                               + ("carrying its brand" if brand_here else "linked from its homepage")))
             return self.high, Classification.OWNED, status
         if score >= self.high and strong and control:
             gov = foreign_government_suffix(fp.domain, self.seed.fp.domain)

@@ -36,6 +36,17 @@ HOST_LIMITS: dict[str, tuple[int, float]] = {
 }
 DEFAULT_LIMIT = (4, 0.0)
 RDAP_LIMIT = (3, 0.15)
+
+
+def rate_share() -> int:
+    """How many runs share this machine's addresses (DOMAINFINDER_RATE_SHARE, default 1):
+    registrars limit an address, so each run takes that share of the pace."""
+    import os
+
+    try:
+        return max(1, int(os.environ.get("DOMAINFINDER_RATE_SHARE", "1") or 1))
+    except ValueError:
+        return 1
 RETRY_STATUSES = {429, 500, 502, 503, 504}
 # Through the source cache: it keeps to each source's limits itself, for every address it sends from.
 # RDAP servers keep RDAP_LIMIT all the same: some registrars limit a whole network, not one address.
@@ -250,6 +261,8 @@ class Http:
         if g is None:
             # RDAP servers (registries' and registrars') rate limit bursts.
             c, i = HOST_LIMITS.get(host) or (RDAP_LIMIT if "rdap" in host.split(".")[0] else DEFAULT_LIMIT)
+            if "rdap" in host.split(".")[0] and (n := rate_share()) > 1:
+                c, i = max(1, c // n), i * n  # several runs share the registrars' per-address limits
             g = self._gates[host] = _HostGate(c, i)
         return g
 

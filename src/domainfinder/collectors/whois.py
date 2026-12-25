@@ -164,8 +164,9 @@ async def whois_query(server: str, query: str, cache: Cache, ttl: int = WHOIS_TT
         finally:
             if writer is not None:
                 writer.close()
-            if not CURRENT.get():  # the source cache spaces its queries itself
-                await asyncio.sleep(WHOIS_SPACING)
+            from ..http import rate_share
+
+            await asyncio.sleep(WHOIS_SPACING * rate_share() if not CURRENT.get() else 0.5 * (rate_share() - 1))
     if text is None:
         stale = cache.get_stale(key)
         return stale[0] if stale and isinstance(stale[0], str) else None

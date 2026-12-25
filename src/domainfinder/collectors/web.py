@@ -59,6 +59,9 @@ AGENCY_CREDIT = re.compile(r"\b(?:website|site|web\s+design|design(?:ed)?|develo
                            r"hosted|created|crafted)\s+(?:and\s+\w+\s+)?by\b", re.I)
 
 
+TRAILING_YEARS = re.compile(r"[\s,]+(?:19|20)\d\d(?:\s*[-–—]\s*(?:(?:19|20)\d\d|present))?$", re.I)
+
+
 def extract_copyright(html: str) -> list[str]:
     """Holders named in the page's visible copyright notices ("© 2026, Zyntara
     Data Processing, Inc. All rights reserved." → "Zyntara Data Processing,
@@ -81,6 +84,8 @@ def extract_copyright(html: str) -> list[str]:
         if tail:
             name = tail.group(1)
         name = name.strip(" ,;:.-–—").strip()
+        # 'Zyntara Corporation, 2026' or 'Zyntara Inc. 2019-2026': the year is not part of the name.
+        name = TRAILING_YEARS.sub("", name).strip(" ,;:.-–—").strip()
         if not name or AGENCY_CREDIT.search(before.split("\n")[-1] + " " + name):
             continue
         if not re.search(r"[A-Za-z]{2}", name) or len(name.split()) > 8:

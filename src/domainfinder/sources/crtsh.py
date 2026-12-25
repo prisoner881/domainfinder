@@ -7,7 +7,7 @@ import json
 import logging
 import re
 from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from ..domains import label, registrable
 from ..http import Http, json_answer
@@ -84,6 +84,8 @@ async def crtsh_json(http: Http, params: dict[str, str], timeout: float) -> CtRo
         rows = await _crtsh_via_source_cache(http, params, db)
         if rows is not None:
             return rows
+        if any(k in params for k in WINDOW_PARAMS):
+            return None  # the web API ignores a window: no fallback for a windowed search
         # The shared cache had neither a fresh nor an earlier answer (a large
         # organization's search timed out there, say): an earlier database
         # answer of our own, then the web API, as without the shared cache.
@@ -216,6 +218,113 @@ def search_forms(names: list[str]) -> list[list[str]]:
     return out
 
 
+WINDOW_PARAMS = ("not_after_from", "not_after_to", "id_from", "id_to")
+MAX_WINDOWS = 48
+
+
+def expiry_windows(current_only: bool, today: date | None = None) -> list[tuple[str, str]]:
+    """(not_after_from, not_after_to) pairs, "" for an open end, along the
+    partitions of crt.sh's certificate table (cheap to search one at a time):
+    everything before 2014, one per year 2014-2026, one per quarter 2027-2029,
+    then 2030 on. A current-certificates search starts at this year."""
+    today = today or date.today()
+    edges = ["2014-01-01"] + [f"{y}-01-01" for y in range(2015, 2028)]
+    edges += [f"{y}-{m:02d}-01" for y in range(2027, 2030) for m in (4, 7, 10)]
+    edges += [f"{y}-01-01" for y in (2028, 2029, 2030)]
+    edges = sorted(set(edges))
+    out = [("", edges[0])] + list(zip(edges, edges[1:])) + [(edges[-1], "")]
+    if current_only:
+        start = f"{today.year}-01-01"
+        out = [w for w in out if not w[1] or w[1] > start]
+    return out
+
+
+def _halves(w: tuple[str, str]) -> list[tuple[str, str]]:
+    """A closed window split at its middle day; open windows, and windows of a
+    week or less, are not split."""
+    a, b = w
+    if not a or not b:
+        return []
+    try:
+        d0, d1 = date.fromisoformat(a), date.fromisoformat(b)
+    except ValueError:
+        return []
+    if (d1 - d0).days <= 7:
+        return []
+    mid = (d0 + (d1 - d0) / 2).replace(day=1) if (d1 - d0).days > 62 else d0 + (d1 - d0) / 2
+    mid = mid.isoformat()
+    return [(a, mid), (mid, b)]
+
+
+async def windowed_search(http: Http, params: dict[str, str], timeout: float, failed: list[str] | None = None,
+                          unasked: list[str] | None = None) -> tuple[list[CtRows], int]:
+    """The search again, one expiry window at a time: first every base window,
+    newest first (the certificates that matter most are never left out by the
+    budget); then, with what is left of MAX_WINDOWS, a window still at its
+    limit is split in halves, and a branch is split further only while its
+    halves bring new registrable domains. Returns the answers and how many
+    windows were still cut off; windows that got no answer go to `failed`,
+    windows the budget left unasked to `unasked`."""
+    def label_of(w):
+        return f"{w[0] or '…'}..{w[1] or '…'}"
+
+    async def ask(w):
+        p = dict(params)
+        if w[0]:
+            p["not_after_from"] = w[0]
+        if w[1]:
+            p["not_after_to"] = w[1]
+        rows = await crtsh_json(http, p, timeout)
+        if rows is None and failed is not None:
+            failed.append(label_of(w))
+        return rows
+
+    seen: set[str] = set()
+
+    def fresh(rows) -> int:
+        new = {registrable(n.strip().lstrip("*.").lower()) for r in rows
+               for n in str(r.get("name_value") or r.get("common_name") or "").split("\n")} - {"", None} - seen
+        seen.update(new)
+        return len(new)
+
+    answers: list[CtRows] = []
+    to_split: list[tuple[str, str]] = []
+    asked = cut = 0
+    for w in reversed(expiry_windows(params.get("exclude") == "expired")):
+        asked += 1
+        rows = await ask(w)
+        if rows is None:
+            continue
+        answers.append(rows)
+        fresh(rows)
+        if rows.truncated:  # judged against the limit it was answered under (X-Crtsh-Limit)
+            to_split.append(w)
+    while to_split:
+        w = to_split.pop(0)
+        halves = _halves(w)
+        if not halves:
+            cut += 1
+            continue
+        if asked + len(halves) > MAX_WINDOWS:
+            cut += 1
+            if unasked is not None:
+                unasked.extend(label_of(h) for h in halves)
+            continue
+        for h in halves:
+            asked += 1
+            rows = await ask(h)
+            if rows is None:
+                continue
+            answers.append(rows)
+            gained = fresh(rows)
+            if rows.truncated:
+                if gained:
+                    to_split.append(h)  # still cut and still finding domains: split further
+                else:
+                    cut += 1  # cut, but nothing new here: leave this branch
+    return answers, cut
+
+
 class CrtshOrgSource(Source):
     name = "crtsh-org"
     description = "crt.sh: certificates whose Subject O= is the seed's organization"
@@ -235,6 +344,22 @@ class CrtshOrgSource(Source):
                     collect_org_hits(rows, ctx.org_names, hits)
                     if not rows.truncated:
                         break  # the first form finds everything the next one does
+                    if SOURCE_PROXY.get():
+                        # Past the row limit crt.sh returns an arbitrary slice, another one
+                        # each run: ask again one expiry window at a time (the shared
+                        # cache's window parameters), each window under its own limit.
+                        lost: list[str] = []
+                        skipped: list[str] = []
+                        windows, cut = await windowed_search(ctx.http, {"O": org, **extra},
+                                                             self.settings.crtsh_timeout, lost, skipped)
+                        for w in windows:
+                            collect_org_hits(w, ctx.org_names, hits)
+                        ctx.notes.append(f"crtsh-org: O={org!r} {extra or ''} past the {rows.cap:,}-row limit: asked "
+                                         f"again in {len(windows)} expiry window(s)"
+                                         + (f", {cut} still cut off" if cut else "")
+                                         + (f"; no answer for {', '.join(lost)}" if lost else "")
+                                         + (f"; not asked (window budget): {', '.join(skipped)}" if skipped else ""))
+                        continue
                     route = "database" if rows.backend == "database" else "web API"
                     ctx.notes.append(f"crtsh-org: O={org!r} hit the {rows.cap:,}-row limit of crt.sh's "
                                      f"{route}; results truncated")
