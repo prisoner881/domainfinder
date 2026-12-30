@@ -77,6 +77,15 @@ def covers(sans: list[str], host: str) -> bool:
 
 
 async def fetch_cert(host: str, port: int = 443, timeout: float = 8.0) -> CertInfo:
+    """The certificate a host serves; a connection failure or timeout is tried once more."""
+    info = await _fetch_cert(host, port, timeout)
+    if info.error and not info.error.startswith(("SSLError", "no certificate")):
+        await asyncio.sleep(2.0)
+        info = await _fetch_cert(host, port, timeout)
+    return info
+
+
+async def _fetch_cert(host: str, port: int = 443, timeout: float = 8.0) -> CertInfo:
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE

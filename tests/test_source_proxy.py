@@ -461,3 +461,35 @@ async def test_the_window_budget_never_leaves_out_the_newest_base_windows(monkey
     base = crtsh.expiry_windows(False)
     assert all(w in asked for w in base)  # all 27 base windows asked, whatever the splitting
     assert len(asked) <= crtsh.MAX_WINDOWS and unasked  # the budget ran out: what was left is reported
+
+
+async def test_a_lost_window_is_asked_again_then_in_halves(monkeypatch):
+    from domainfinder.sources import crtsh
+
+    asked = []
+
+    async def fake(http, params, timeout):
+        w = (params.get("not_after_from", ""), params.get("not_after_to", ""))
+        asked.append(w)
+        if w in (("2021-01-01", "2022-01-01"), ("2022-01-01", "2023-01-01")):
+            return None  # lost: 2021 answers on the second try, 2022 only in halves
+        if w == ("2021-01-01", "2022-01-01") and asked.count(w) > 1:
+            return crtsh.CtRows([{"id": 7}], "database", 50_000)
+        return crtsh.CtRows([{"id": len(asked)}], "database", 50_000)
+
+    calls = {"n": 0}
+
+    async def flaky(http, params, timeout):
+        w = (params.get("not_after_from", ""), params.get("not_after_to", ""))
+        if w == ("2021-01-01", "2022-01-01"):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                return crtsh.CtRows([{"id": 7}], "database", 50_000)
+        return await fake(http, params, timeout)
+
+    monkeypatch.setattr(crtsh, "crtsh_json", flaky)
+    failed: list[str] = []
+    windows, cut = await crtsh.windowed_search(None, {"O": "Zyntara Corp"}, 60, failed)
+    assert asked.count(("2022-01-01", "2023-01-01")) == 2  # asked twice
+    assert ("2022-01-01", "2022-07-01") in asked and ("2022-07-01", "2023-01-01") in asked  # then in halves
+    assert calls["n"] == 2 and failed == []  # 2021 answered on the retry, 2022's halves answered

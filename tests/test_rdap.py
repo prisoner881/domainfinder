@@ -77,7 +77,7 @@ async def test_client_reports_missing_rdap():
     respx.get("https://rdap.org/domain/zdp.de").respond(status_code=404)
     http = Http()
     info = await RdapClient(http).domain("zdp.de")
-    assert not info.available and "not found" in info.error
+    assert not info.available and info.error == "no RDAP service for this TLD"
     await http.aclose()
 
 

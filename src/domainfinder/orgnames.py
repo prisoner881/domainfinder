@@ -31,7 +31,15 @@ def normalize(name: str) -> str:
         toks.pop()
     while toks and toks[0] == "the":
         toks.pop(0)
-    return " ".join(toks)
+    # 'Board of Regents of the University of Zyntara', 'Trustees of Zyntara
+    # College': a governing board's legal form names the body it governs.
+    s = " ".join(toks)
+    m = GOVERNING_BOARD.match(s)
+    return m.group(1) if m else s
+
+
+GOVERNING_BOARD = re.compile(r"^(?:board of (?:regents|trustees|governors|visitors|supervisors) of|regents of|"
+                             r"trustees of|president and fellows of|governors of)(?: the)? (.+)$")
 
 
 def tokens(name: str) -> list[str]:

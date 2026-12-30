@@ -15,9 +15,10 @@ from itertools import permutations
 from urllib.parse import urlsplit
 
 from .collectors.dnsinfo import rname_domain
+from .collectors.rdap import NO_RDAP_SERVICE
 from .collectors.web import chain_domains, own_page
 from .data import load as load_data
-from .domains import is_subdomain_of, label, registrable
+from .domains import is_subdomain_of, label, registrable, url_host
 from .entra import tenant_in_url
 from .models import Candidate, Classification, Evidence, Fingerprint, Netblock, Result, Strength
 from .orgnames import any_match, is_meaningful, normalize, same_org
@@ -101,6 +102,24 @@ INFRA_KINDS = {"redirect", "namespace", "namespace_mx", "namespace_www", "ns_set
 # similarity alone (same registrar and region, brand in the name, certificates
 # that have expired, SEC subsidiary names) stops at "needs review".
 CONTROL_KINDS = INFRA_KINDS | {"cert_org", "ct_org_current", "rdap_org", "whois_org", "whois_email"}
+# Evidence that the domain is registered to, or by, the organization.
+REGISTRATION_TIES = {"rdap_org", "rdap_org_sub", "whois_org", "whois_email", "brand_org", "registrar_region",
+                     "copyright_org"}
+# Registries without RDAP whose WHOIS publishes no registrant to anyone.
+REGISTRANT_UNPUBLISHED = {"de", "ch", "li"}
+CORE_GENERIC = {"group", "co", "company", "corp", "corporation", "holdings", "holding", "inc", "llc", "ltd", "the",
+                "plc", "lp", "international", "global"}
+
+
+def core_name(name: str) -> str:
+    """A company name without its legal form and generic words: 'Sphere
+    Entertainment Group, LLC' and 'Sphere Entertainment Co.' both give
+    'sphere entertainment'."""
+    return " ".join(w for w in normalize(name).split() if w not in CORE_GENERIC)
+
+
+SAME_CONTACT = {"whois_email_same", "whois_phone", "whois_street"}  # registration contacts equal to the seed's
+OWNER_REGISTRATION = {"rdap_org", "rdap_org_sub", "whois_org", "whois_email"}
 # Evidence a namesake shows too.
 NAME_ONLY_KINDS = {"rdap_org", "whois_org", "copyright_org", "brand_label", "brand_org", "corroboration"}
 # For a seed that is itself a cloud, CDN, DNS or hosting provider: its customer
@@ -295,6 +314,54 @@ def government_suffix(domain: str) -> str:
 PUBLIC_BODY_ZONE = re.compile(r"(?:^|\.)(?:sch\.uk|k12\.[a-z]{2}\.us|lib\.[a-z]{2}\.us|cc\.[a-z]{2}\.us)$")
 
 
+# Words that name a separately run business in a copyright notice: practices,
+# clinics, pharmacies, realty and property businesses, franchisees. A notice
+# naming another business is a sign only with one of these ("Associates"
+# alone named a merchandise vendor).
+INDEPENDENT_BUSINESS = re.compile(
+    r"\b(?:specialists?|clinics?|practice|physicians|medical group|oncology|hematology|urology|"
+    r"radiology|radiation|cancer (?:center|centers|care|institute)|dental|dentistry|orthodontics?|pharmacy|"
+    r"apotheke|apotheek|veterinary|animal hospital|realty|realtors?|real estate|properties|property|"
+    r"apartments|industrial|franchisee|independently owned|"
+    # dealers and franchisees (the affiliates and franchise rule): their own
+    # business names on their own pages
+    r"dealership|dealer group|autohaus|autohauser|autohäuser|autohaeuser|concessionnaire|concesionario|"
+    r"concessionaria|car dealer|motor dealer|franchise owner|licensee|owned and operated by)\b")
+
+
+# A domain named for sending mail on someone's behalf ("acme-email",
+# "email-acme", "acmeenews").
+SENDING_NAME = re.compile(r"^(?:e|email|info|hello|news|enews|mail|reply|offers|go|click|pages)-|"
+                          r"(?:-?e?mails?|-?enews|-news|-service|-info|-notify|-notifications|-communications)$")
+
+
+def service_domains(fp: Fingerprint) -> set[str]:
+    """The domains of the zone's nameservers and mail hosts."""
+    return {d for d in (registrable(h.lower().rstrip(".")) for h in [*fp.ns, *fp.mx]) if d}
+
+
+def soa_of_dns_service(fp: Fingerprint) -> bool:
+    """The zone's administrator sits at the same domain as its own nameservers
+    (hostmaster at the DNS service that hosts it): the service's default
+    contact, not the domain owner's choice. Used only for a provider seed's
+    customers; elsewhere an organization's own DNS domain is its own."""
+    if not fp.soa_rname or not fp.ns:
+        return False
+    ns_domains = {registrable(h.lower().rstrip(".")) for h in fp.ns}
+    return rname_domain(fp.soa_rname.lower().rstrip("."), fp.domain) in ns_domains
+
+
+# Hosted sign-in services: a site redirecting its visitors to one says
+# nothing about who owns it (like the Entra tenant check, for other providers).
+SIGNIN_SERVICES = {"amazoncognito.com", "okta.com", "oktapreview.com", "okta-emea.com", "auth0.com",
+                   "onelogin.com", "pingone.com", "pingidentity.com", "b2clogin.com", "microsoftonline.com",
+                   "duosecurity.com", "jumpcloud.com"}
+
+
+# Registries that keep no registrant data: only the registrar's record names one.
+THIN_REGISTRY_TLDS = {"com", "net", "cc", "tv", "jobs", "name"}
+
+
 def public_body_zone(domain: str) -> str:
     """The domain's public suffix when only schools, libraries or community colleges hold it, or ""."""
     from .domains import suffix
@@ -332,6 +399,13 @@ class Scorer:
         self.core_orgs: list[str] | None = None
         # Former legal names (GLEIF): neither the organization's nor another's.
         self.former_orgs: list[str] = []
+        self.wikidata_subs: list[str] = []
+        self.kept_targets: set[str] = set()  # domains in review in this run: a redirect there is not "unrelated"
+        self.other_companies: set[str] = set()  # normalized names of companies listed with SEC (any)
+        self.own_group: list[str] = []
+        self.other_cores: set[str] = set()  # core names (legal and generic words removed) of listed companies
+        self.sec_subs: list[str] = []  # every Exhibit 21 name  # the seed's SEC registrant and GLEIF parents: never "another company"
+        self.org_cert_redirect_in: set[str] = set()  # sites that domains with the organization's certificate redirect to
         # A parent organization's name shared by its siblings (a .gov
         # department): neither the seed's nor another's.
         self.parent_orgs: list[str] = []
@@ -451,6 +525,11 @@ class Scorer:
                 add("registrar_redirect", I, f"redirects to its registrar's own site ({target}): registered, unused", 0)
             elif sso:
                 pass  # the organization's own sign-in page, not an unrelated site
+            elif target in self.kept_targets:
+                add("redirect_review", I, f"redirects to {target}, itself in review in this run", 0)
+            elif any(registrable(h) in SIGNIN_SERVICES for h in later):
+                add("redirect_signin", I, f"redirects to a hosted sign-in service ({target}): says nothing about "
+                    "ownership", 0)
             else:
                 add("foreign_redirect", N, f"redirects to unrelated {target}")
 
@@ -507,6 +586,13 @@ class Scorer:
 
         # --- nameserver set ---------------------------------------------------
         seed_ns, cand_ns = set(seed.ns), set(fp.ns)
+        # The registry's delegation and the zone's own set can differ, and a
+        # resolver returns either: compare the best-matching pair of the two
+        # sides on each end.
+        pairs = [(a, b) for a in (set(seed.ns), set(seed.delegation_ns or [])) if a
+                 for b in (set(fp.ns), set(fp.delegation_ns or [])) if b]
+        if pairs:
+            seed_ns, cand_ns = max(pairs, key=lambda p: (jaccard(*p), p[0] == set(seed.ns)))
         if seed_ns and cand_ns and not ns_ours:
             inter = seed_ns & cand_ns
             j = jaccard(seed_ns, cand_ns)
@@ -627,6 +713,9 @@ class Scorer:
             elif any_match(rorg, self.former_orgs):
                 add("former_org", I, f"RDAP registrant {rorg} is a former name of the organization; "
                     f"not counted either way", 0)
+            elif any_match(rorg, self.wikidata_subs):
+                add("wikidata_sub_org", I, f"RDAP registrant {rorg} is a subsidiary in Wikidata; not counted "
+                    f"either way (Wikidata may list units since sold)", 0)
             else:
                 flags["different_org"] = rorg
                 add("different_org_rdap", N, f"RDAP registrant is {rorg}")
@@ -709,7 +798,7 @@ class Scorer:
                 add("spf_shared", M, f"same org-specific SPF include {sorted(common)[0]}")
 
         # --- SOA ------------------------------------------------------------------
-        rd = rname_domain(fp.soa_rname)
+        rd = rname_domain(fp.soa_rname, fp.domain)
         if rd and rd != d and self._ours(rd, verified):
             if self._provider_seed() and fp.ns and all(
                     data.is_shared_dns(h) or data.is_selectable_dns(h) for h in fp.ns):
@@ -1061,6 +1150,148 @@ class Scorer:
                 return slug
         return ""
 
+    def _registration_consulted(self, fp: Fingerprint) -> bool:
+        """Was the record that names the registrant actually read: the
+        registrar's RDAP or WHOIS (or a registry that publishes registrants)?
+        Without it, "no registration tie" only means "not asked"."""
+        r = fp.rdap
+        if r and not r.available and r.error == NO_RDAP_SERVICE:
+            # No RDAP service and a registry whose WHOIS publishes no
+            # registrant: there is nothing more to ask.
+            return fp.domain.rsplit(".", 1)[-1] in REGISTRANT_UNPUBLISHED
+        if not r or not r.available:
+            return False
+        if r.registrant_org or r.registrant_name or r.region_key() or r.contacts:
+            return True
+        if len(set(r.sources)) >= 2 or "whois" in r.sources:
+            return True
+        # A thick registry (most country codes) answers for the registrant
+        # itself: when it publishes none (DENIC), there is nothing more to ask.
+        return fp.domain.rsplit(".", 1)[-1] not in THIN_REGISTRY_TLDS
+
+    def _brand_site_ties(self, fp: Fingerprint) -> bool:
+        """The site is bound into the organization's own brand sites: its
+        certificate also covers a brand domain AND its page trusts one (CSP)
+        or redirects to one. A host for clients can share a certificate with
+        its own domains; it does not also bind the page to them."""
+        sans = {registrable(n.removeprefix("*.")) or "" for n in (fp.cert.sans or [])}
+        cert_brand = any(d and d != fp.domain and self._brand_in(d) for d in sans)
+        if not cert_brand:
+            return False
+        csp = any(self._brand_in(d) for d in (fp.web.csp_domains or []))
+        target = registrable(url_host(fp.web.final_url)) if fp.web.final_url else ""
+        return csp or bool(target and target != fp.domain and self._brand_in(target))
+
+    def _other_listed_company(self, fp: Fingerprint, ev: list[Evidence]) -> str:
+        """The name on the domain's live certificate, its own page's copyright
+        notice or its registration, when that is a different company listed
+        with SEC (a brand licensee such as a timeshare business, a company
+        spun off): independently owned, whatever DNS or hosting it shares.
+        Not when the registration ties the domain to the organization, nor for
+        the organization's own, former or subsidiary names. "" otherwise."""
+        if not self.other_companies or self._provider_seed():
+            return ""
+        mine = [*self.seed.org_names, *self.former_orgs, *self.wikidata_subs, *self.parent_orgs, *self.own_group,
+                *self.subs.values(), *self.sec_subs]
+        brands = {b for b in self.seed.brand_labels if b and len(b) >= 3}
+
+        def maybe_self(name: str) -> bool:
+            # The seed's own listed company is unknown (no SEC registrant, no
+            # GLEIF parents): one carrying the seed's brand as a word may be
+            # the seed itself ('Zyntara Sports Corp.' for zyntarasports.com,
+            # 'Quillon Communications' for quillon.com). Hold back.
+            return not self.own_group and bool(brands & set(core_name(name).split()))
+        # Only a registration naming the organization (or its contact at the
+        # organization) ties it: a name that carries the brand, or the same
+        # brand-protection registrar, is what a licensee shows too.
+        if any(e.kind in OWNER_REGISTRATION and e.points > 0 or e.kind == "wikidata_sub_org" for e in ev):
+            reg = fp.rdap.registrant_org
+            if self.own_group and (
+                    (reg and any_match(reg, self.own_group))
+                    or (not reg and any(e.kind in SAME_CONTACT | {"whois_email"} and e.points > 0 for e in ev))):
+                # The seed's registered group is known, and the registrant
+                # names that group itself (not merely a holding name the seed
+                # shares with sister companies), or no registrant is published
+                # and the contacts equal the seed's: registered to the company
+                # means owned, even for a client's site an agency registered.
+                return ""
+            # Even then, the domain's own page naming a different listed
+            # company (by its core name: 'Sphere Entertainment Group, LLC' for
+            # Sphere Entertainment Co.) outweighs a registrant shared by
+            # separate companies, or an agency that registered a client's site.
+            if own_page(fp.web, fp.domain) and self.other_cores:
+                for name in fp.web.copyright_orgs:
+                    c = core_name(name)
+                    if len(c.split()) >= 2 and c in self.other_cores and not any_match(name, mine) \
+                            and not any(core_name(m) == c for m in mine) and not maybe_self(name):
+                        return name
+            return ""
+        # A certificate for other names (a CDN's default one) says who runs
+        # the server, not who owns the domain.
+        names = [fp.cert.subject_org if cert_covers(fp.cert, fp.domain) else "", fp.rdap.registrant_org]
+        if own_page(fp.web, fp.domain):
+            names += list(fp.web.copyright_orgs)
+        names = [n for n in names if n and not (self.data.is_shared_hosting_org(n) or self.data.is_brand_registrar(n)
+                                                or self.data.is_privacy_proxy(n))]
+        for name in names:
+            n = normalize(name)
+            # One word ('Skydance') is a brand many companies use: too
+            # ambiguous to say whose it is.
+            if not name or not is_meaningful(name) or len(n.split()) < 2 or n not in self.other_companies:
+                continue
+            if any_match(name, mine) or maybe_self(name):
+                continue
+            return name
+        return ""
+
+    def _dealer_platform(self, fp: Fingerprint, ev: list[Evidence]) -> str:
+        """The site runs on a website service made for independent dealers
+        (www CNAME or final page there), and nothing in its registration ties
+        it to the organization: a dealer's own site. "" otherwise."""
+        if self._provider_seed() or any(e.kind in REGISTRATION_TIES and e.points > 0 or e.kind == "wikidata_sub_org"
+                                        for e in ev):
+            return ""
+        if fp.domain in self.org_cert_redirect_in or self._brand_site_ties(fp):
+            return ""
+        hosts = [*(fp.www_cname or []), url_host(fp.web.final_url) if fp.web.final_url else ""]
+        hit = next((h for h in hosts if h and (registrable(h.rstrip(".")) or "") in self.data.dealer_platforms), "")
+        return f"its website runs on {registrable(hit.rstrip('.'))}, a website service for dealers" if hit else ""
+
+    def _independent_business(self, fp: Fingerprint, ev: list[Evidence]) -> str:
+        """The business the domain's own page names in its copyright notice,
+        when that is neither the organization (nor any name it uses) nor
+        carries its brand, its name says it is a practice, clinic, pharmacy,
+        realty or property business, and the registration, once read, ties
+        nothing to the organization. "" otherwise. A positive sign is needed:
+        a hidden registrant or a missing notice never makes a domain someone
+        else's."""
+        if not own_page(fp.web, fp.domain) or self._provider_seed():
+            return ""
+        if any(e.kind in REGISTRATION_TIES and e.points > 0 or e.kind == "wikidata_sub_org" for e in ev):
+            return ""
+        if self._brand_site_ties(fp):
+            return ""
+        if fp.domain in self.org_cert_redirect_in:
+            return ""  # a domain with the organization's certificate redirects here (a renamed business)
+        brands = [b for b in self.seed.brand_labels if b and len(b) >= 3]
+        own = [normalize(o) for o in self.seed.org_names]
+        for name in fp.web.copyright_orgs:
+            n = normalize(name)
+            if not is_meaningful(name) or "__" in name or not re.search(r"[a-z]{3}", n):
+                continue
+            if any_match(name, self.seed.org_names) or any_match(name, self.former_orgs):
+                continue
+            if any(b in n.replace(" ", "") for b in brands) or self.data.is_shared_hosting_org(name) \
+                    or self.data.is_brand_registrar(name) or self.data.is_privacy_proxy(name):
+                continue
+            # The organization's own name inside a longer legal form is the organization.
+            if any(len(o.split()) >= 2 and f" {o} " in f" {n} " for o in own):
+                continue
+            if not INDEPENDENT_BUSINESS.search(n):
+                continue
+            return name
+        return ""
+
     def _brand_in(self, domain: str) -> str:
         lab = label(domain)
         for b in self.seed.brand_labels:
@@ -1082,6 +1313,14 @@ class Scorer:
                 if e.kind.startswith("different_org"):
                     e.strength, e.points = Strength.INFO, 0
                     e.detail += " (likely subsidiary/acquisition: infrastructure matches)"
+        if any(e.kind == "ct_org_current" and e.points > 0 for e in ev):
+            # A current certificate in the organization's name outweighs a live
+            # one naming someone else (an edge still serving an acquired
+            # company's older certificate): neutral, not against.
+            for e in ev:
+                if e.kind == "different_org_cert" and e.points < 0:
+                    e.strength, e.points = Strength.INFO, 0
+                    e.detail += " (a current certificate names the organization: not counted)"
         apply_channels(ev)
         raw = sum(e.points for e in ev)
         score = max(0, min(100, raw))
@@ -1103,6 +1342,32 @@ class Scorer:
             ev.append(Evidence("provider_customer", Strength.INFO, 0,
                                "only the organization's hosting/DNS service links it (a customer of the service)"))
             return min(score, self.review - 1), Classification.REJECTED, status
+
+        customer_kinds = PROVIDER_KINDS | ({"soa_rname"} if soa_of_dns_service(fp) else set())
+        if any(e.kind == "namespace_provider" and e.points > 0 for e in ev):
+            # A zone on the provider's customer DNS service: the provider's own
+            # certificate and mail include there come with the service.
+            customer_kinds |= {"cert_org", "ct_org_current", "spf_seed"}
+        service_labels = {label(d) for d in service_domains(fp)}
+        if self._provider_seed() and any(e.kind in PROVIDER_KINDS and e.points > 0 for e in ev) and not any(
+                e.points > 0 and e.kind not in customer_kinds and channel_of(e.kind) not in (
+                    "registration", "corroboration", "name") and e.kind != "ct_org_historic" for e in ev) \
+                and not self._brand_in(fp.domain) \
+                and not any(len(sl) >= 5 and sl in label(fp.domain).replace("-", "") for sl in service_labels):
+            # Only the provider's customer services link it, plus a registration
+            # in the provider's name: providers register their customers'
+            # sending domains (maintainer's rule, 2026-12-24: rejected once shown
+            # to be a customer's, review when unclear). A sending name for
+            # someone else ("acme-email.com") shows it.
+            if SENDING_NAME.search(label(fp.domain)):
+                ev.append(Evidence("provider_customer_registered", Strength.INFO, 0,
+                                   "a sending domain for a customer of the organization's service, registered by "
+                                   "the organization: the customer's, not the organization's"))
+                return min(score, self.review - 1), Classification.REJECTED, status
+            ev.append(Evidence("provider_customer_registered", Strength.INFO, 0,
+                               "only the organization's customer services and its registration link it, and it "
+                               "carries none of its brands: possibly a customer's domain it registered"))
+            return min(score, self.high - 1), Classification.REVIEW, status
 
         if any(e.kind == "ns_pair" for e in ev) and not any(e.points > 0 and e.kind != "ns_pair" for e in ev):
             ev.append(Evidence("ns_pair_only", Strength.INFO, 0,
@@ -1302,7 +1567,7 @@ class Scorer:
                                "brand-protection registrar"))
             return self.review, Classification.REVIEW, status
         run_by = next((e.kind for e in ev if e.kind in ("soa_rname", "dmarc_vendor") and e.points > 0), None)
-        if score < self.high and fp.brand_label in self.seed.brand_labels and len(fp.brand_label) >= 3 and \
+        if fp.brand_label in self.seed.brand_labels and len(fp.brand_label) >= 3 and \
                 run_by and not any(e.strength is Strength.NEGATIVE for e in ev):
             # Exactly the organization's brand under another TLD, in a zone
             # whose administrator is at the organization's own domain: it
@@ -1311,11 +1576,13 @@ class Scorer:
             # provider's default contact (soa_provider). Likewise when its
             # mail reports go to the organization's own account at a DMARC
             # service: a squatter would be reporting itself to the brand.
-            ev.append(Evidence("brand_zone", Strength.STRONG, self.high - score,
+            # Applied even when the score already reaches the threshold (more
+            # evidence, such as an old certificate, must not take it away).
+            ev.append(Evidence("brand_zone", Strength.STRONG, max(0, self.high - score),
                                "exactly the organization's brand, " + (
                                    "in a zone the organization administers" if run_by == "soa_rname" else
                                    "reporting to the organization's own account at its DMARC service")))
-            return self.high, Classification.OWNED, status
+            return max(score, self.high), Classification.OWNED, status
         brand = self._brand_in(fp.domain)
         if score < self.high and brand and (len(brand) >= 5 or label(fp.domain) == brand) and \
                 any(e.kind == "netblock" and e.points > 0 for e in ev) and not self._provider_seed() and \
@@ -1362,6 +1629,28 @@ class Scorer:
             if client:
                 ev.append(Evidence("operated_for_client", Strength.INFO, 0, client))
                 return min(score, self.high - 1), Classification.REVIEW, status
+            listed = self._other_listed_company(fp, ev)
+            if listed:
+                ev.append(Evidence("other_listed_company", Strength.INFO, 0,
+                                   f"it names {listed}, a different company listed with SEC, and its registration "
+                                   "does not name the organization: independently owned (a licensee, a spin-off)?"))
+                return min(score, self.high - 1), Classification.REVIEW, status
+            holder = self._independent_business(fp, ev)
+            other = f"its own site's copyright notice names {holder}" if holder else self._dealer_platform(fp, ev)
+            if other and self._registration_consulted(fp):
+                # Affiliates, practices, franchises and clients' properties are
+                # independently owned and operated (maintainer's rule,
+                # 2026-12-24): not the organization's, even on its DNS, mail or
+                # hosting, unless registered to it or a subsidiary.
+                ev.append(Evidence("independent_business", Strength.INFO, 0,
+                                   f"{other}, and its registration names "
+                                   "neither the organization nor a subsidiary: an independently owned business "
+                                   "(affiliate, practice, franchise, client property)?"))
+                return min(score, self.high - 1), Classification.REVIEW, status
+            if other:
+                ev.append(Evidence("registrar_not_asked", Strength.INFO, 0,
+                                   f"{other}, but the registrant was not "
+                                   "read (registrar not asked or not answering): kept owned"))
             return score, Classification.OWNED, status
         if strong and not control and score >= self.review:
             # Association without control: probable, not proven. Automated
@@ -1548,6 +1837,12 @@ def score_all(scorer: Scorer, items: list[tuple[Fingerprint, Candidate]], max_ro
     become visible once the target itself is verified.
     """
     verified: set[str] = set(scorer.attested)  # attested domains count as verified from the start
+    scorer.org_cert_redirect_in = set()
+    for fp, _ in items:
+        t = registrable(url_host(fp.web.final_url)) if fp.web and fp.web.final_url else ""
+        if t and t != fp.domain and ((fp.cert.subject_org and any_match(fp.cert.subject_org, scorer.seed.org_names))
+                                     or scorer.ct.get(fp.domain)):
+            scorer.org_cert_redirect_in.add(t)
     scorer.registrar_of.update({fp.domain: fp.rdap.registrar for fp, _ in items if fp.rdap and fp.rdap.registrar})
     results: list[Result] = []
     for _ in range(max_rounds):

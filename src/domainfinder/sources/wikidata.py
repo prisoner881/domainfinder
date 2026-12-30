@@ -46,11 +46,18 @@ def website_variants(domain: str) -> list[str]:
 
 def build_query(domain: str) -> str:
     values = " ".join(f"<{v}>" for v in website_variants(to_ascii(domain)))
-    return f"""SELECT DISTINCT ?sub ?subLabel ?site WHERE {{
+    # A relationship statement with an end date (P582) is a unit sold or
+    # spun off: its website is still a candidate (scored on its own evidence),
+    # but its name does not count. Subsidiaries without a website still count,
+    # for their names.
+    return f"""SELECT DISTINCT ?sub ?subLabel ?site ?end ?thing WHERE {{
   VALUES ?w {{ {values} }}
   ?org wdt:P856 ?w .
-  {{ ?org wdt:P355 ?sub }} UNION {{ ?sub wdt:P749 ?org }} UNION {{ ?sub wdt:P127 ?org }}
-  ?sub wdt:P856 ?site .
+  {{ ?org p:P355 ?st . ?st ps:P355 ?sub . }} UNION {{ ?sub p:P749 ?st . ?st ps:P749 ?org . }}
+  UNION {{ ?sub p:P127 ?st . ?st ps:P127 ?org . }}
+  OPTIONAL {{ ?st pq:P582 ?end }}
+  BIND(EXISTS {{ ?sub wdt:P31/wdt:P279* wd:Q253623 }} || EXISTS {{ ?sub wdt:P31/wdt:P279* wd:Q41176 }} AS ?thing)
+  OPTIONAL {{ ?sub wdt:P856 ?site }}
   SERVICE wikibase:label {{ bd:serviceParam wikibase:language "en". }}
 }} LIMIT 1000"""
 
@@ -86,10 +93,20 @@ class WikidataSource(Source):
             ctx.notes.append("wikidata: unexpected answer")
             return []
         out: dict[str, Candidate] = {}
+        names: list[str] = []
         for b in rows:
             rd = registrable(b.get("site", {}).get("value", ""))
             label = b.get("subLabel", {}).get("value", "")
+            # An item without an English label comes back as its Q-number.
+            # An ended relation, a building (a mall, a hotel) or a patent: its
+            # website is a candidate, but its label is not an organization name.
+            ended = bool(b.get("end", {}).get("value")) or b.get("thing", {}).get("value") == "true"
+            if label and not ended and not re.fullmatch(r"Q\d+", label) and label not in names:
+                names.append(label)
             if rd and rd != seed and rd not in out:
                 out[rd] = Candidate(domain=rd, sources={self.name: f"Wikidata: official website of {label}"})
-        ctx.notes.append(f"wikidata: {len(out)} subsidiary website(s) for the organization at {seed}")
+        ctx.wikidata_subsidiaries = names
+        ctx.notes.append(f"wikidata: {len(out)} subsidiary website(s) and {len(names)} subsidiary name(s) for the "
+                         f"organization at {seed}; the names of current subsidiaries count as the organization's "
+                         "(relationships with an end date give candidates only)")
         return list(out.values())

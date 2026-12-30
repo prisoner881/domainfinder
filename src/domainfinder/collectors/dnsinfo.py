@@ -142,11 +142,21 @@ async def collect_dns(fp: Fingerprint, resolver: Resolver) -> None:
         fp.a = sorted(set(r for r in wa.records if re.match(r"^\d+\.\d+\.\d+\.\d+$", r)))
 
 
-def rname_domain(rname: str) -> str | None:
-    """SOA rname 'hostmaster.zdp.com' → registrable 'zdp.com'."""
+def rname_domain(rname: str, zone: str = "") -> str | None:
+    """SOA rname 'hostmaster.zdp.com' → registrable 'zdp.com'. The local part
+    ends at the first unescaped dot ('dns\\.manager.us.zdp.com' → 'us.zdp.com').
+    With the zone given, a contact whose outer part is the zone's own name
+    ('nadmin.zdp.com.quillon.com' in zone quillon.com: the zone file left off a
+    trailing dot) is read as the inner domain ('zdp.com')."""
     if not rname or "." not in rname:
         return None
-    local, _, rest = rname.partition(".")
+    m = re.match(r"^(?:[^.\\]|\\.)*\.", rname)
+    rest = rname[m.end():] if m else rname.partition(".")[2]
+    zone = (zone or "").lower().rstrip(".")
+    if zone and rest.lower().endswith("." + zone):
+        inner = rest[: -len(zone) - 1]
+        if "." in inner and registrable(inner) == inner:
+            return inner
     return registrable(rest)
 
 
@@ -177,8 +187,13 @@ async def collect_dmarc(fp: Fingerprint, resolver: Resolver) -> None:
     """DMARC report addresses, and whether each external report host authorizes
     this domain (RFC 7489 §7.1: <domain>._report._dmarc.<report host>)."""
     ans = await resolver.query("_dmarc." + fp.domain, "TXT")
-    record = next((t for t in ans.records if t.strip().lower().startswith("v=dmarc1")), "")
-    fp.dmarc_addresses = parse_dmarc_addresses(record)
+    # Every v=DMARC1 record counts: a zone can publish two (invalid for mail,
+    # but both are its owner's), and DNS returns them in either order.
+    addrs: list[str] = []
+    for t in ans.records:
+        if t.strip().lower().startswith("v=dmarc1"):
+            addrs += [a for a in parse_dmarc_addresses(t) if a not in addrs]
+    fp.dmarc_addresses = addrs
     hosts = sorted({a.split("@", 1)[1] for a in fp.dmarc_addresses})
     for host in hosts:
         if registrable(host) == fp.domain:

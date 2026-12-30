@@ -21,6 +21,7 @@ IANA_DNS = "https://data.iana.org/rdap/dns.json"
 IANA_V4 = "https://data.iana.org/rdap/ipv4.json"
 IANA_V6 = "https://data.iana.org/rdap/ipv6.json"
 RDAP_ORG = "https://rdap.org"
+NO_RDAP_SERVICE = "no RDAP service for this TLD"
 BOOTSTRAP_TTL = 7 * 86400
 RDAP_TTL = 3 * 86400
 ACCEPT = {"Accept": "application/rdap+json, application/json"}
@@ -293,6 +294,7 @@ def ip_answer(r) -> bool:
     return rdap_object(r, "ip network")
 
 
+SHARED_LIMIT = ("godaddy", "brandsight", "wild west domains")  # one small daily quota for RDAP and WHOIS
 COOLDOWN_KEY = "registrar-cooldown "
 MIN_COOLDOWN, MAX_COOLDOWN, DEFAULT_COOLDOWN = 60, 3 * 86400, 3600
 RETRY_IN = re.compile(r"(\d+)\s*(second|sec|minute|min|hour|day)s?", re.I)
@@ -364,12 +366,41 @@ class RdapClient:
         self.whois_topped = 0  # registrant organizations filled in from WHOIS when RDAP left it blank
         self._topup: list[tuple[RdapInfo, str]] = []  # (info, domain): RDAP answered, organization blank
         self._retry: list[tuple[str, RdapInfo, str]] = []  # (registrar URL, info to complete, domain)
+        self._late: list[tuple[str, RdapInfo, str]] = []  # still failing after the second try: one try at the end
+        self._registry_failed: list[tuple[str, RdapInfo]] = []  # registry lookups that failed: one retry at the end
         self._deferred: dict[str, tuple[str, RdapInfo]] = {}  # domain -> (registrar URL, info)
         self._cool: dict[str, float] = {}  # registrar host -> back off until (epoch seconds)
         self._ip_locks: dict[str, asyncio.Lock] = {}
+        self.seed_orgs: list[str] = []  # the seed's organization names (set by the pipeline)
 
     # ------------------------------------------------------------- domains
     async def domain(self, domain: str) -> RdapInfo:
+        info = await self._domain_once(domain)
+        if info.error and info.error not in (NO_RDAP_SERVICE, "not found in RDAP"):
+            # The registry did not answer (a timeout, a bad gateway): one more
+            # try at the end of the run, so a lost registrant (for or against)
+            # does not decide by chance.
+            if not hasattr(self, "_registry_failed"):
+                self._registry_failed = []
+            self._registry_failed.append((domain, info))
+        return info
+
+    async def retry_registry(self, per_run: int = 300) -> tuple[int, list[str]]:
+        """One slow retry for registry lookups that failed, filling the same
+        RdapInfo objects in place; returns (asked, the domains recovered)."""
+        pending, self._registry_failed = getattr(self, "_registry_failed", []), []
+        got: list[str] = []
+        for d, info in pending[:per_run]:
+            new = await self._domain_once(d)
+            if new.error:
+                continue
+            info.__dict__.update(new.__dict__)
+            if d in self._deferred:
+                self._deferred[d] = (self._deferred[d][0], info)  # the registrar lookup completes this object
+            got.append(d)
+        return len(pending[:per_run]), got
+
+    async def _domain_once(self, domain: str) -> RdapInfo:
         info = RdapInfo()
         base = await self.bootstrap.domain_base(domain)
         url = _join(base, f"domain/{domain}") if base else f"{RDAP_ORG}/domain/{domain}"
@@ -380,7 +411,9 @@ class RdapClient:
             info.error = "RDAP unavailable (HTTP 404 web page, not an RDAP answer)"
             return info
         if r.status == 404:
-            info.error = "not found in RDAP"
+            # A TLD with no RDAP service in IANA's bootstrap file (.de, .ch):
+            # there is no registrar to wait for, only the registry's WHOIS.
+            info.error = NO_RDAP_SERVICE if not base else "not found in RDAP"
             return info
         if not r.ok:
             info.error = f"RDAP unavailable (HTTP {r.status or r.error})"
@@ -454,6 +487,8 @@ class RdapClient:
                 if ok:
                     self.registrar_failures[host] -= 1
                     done += 1
+                else:
+                    self._late.append((href, info, d))
             if self.registrar_failures[host] <= 0:
                 del self.registrar_failures[host]
             return done
@@ -461,7 +496,24 @@ class RdapClient:
         results = await asyncio.gather(*(one_host(h, items) for h, items in by_host.items()))
         return sum(results)
 
-    async def whois_topup(self, per_run: int = 300) -> int:
+    async def retry_late(self, per_run: int = 200) -> int:
+        """One last try, at the end of the run, for registrar lookups that
+        failed twice (a slow registrar's answer has often reached the shared
+        cache by then). Not for a registrar we are backing off from."""
+        pending, self._late = self._late, []
+        got = 0
+        for href, info, d in pending[:per_run]:
+            host = url_host(href) or href
+            if self._cooling(host):
+                continue
+            if await self._registrar(href, info, first=False):
+                got += 1
+                self.registrar_failures[host] -= 1
+                if self.registrar_failures[host] <= 0:
+                    del self.registrar_failures[host]
+        return got
+
+    async def whois_topup(self, per_run: int = 1000) -> int:
         """Registrar lookups that answered with the registrant organization
         blank: some registrars redact it in RDAP but still publish it in their
         WHOIS. Ask the WHOIS (when `whois_fallback` is on), filling only what
@@ -470,6 +522,8 @@ class RdapClient:
         if not self.whois_fallback:
             return 0
         got = 0
+        # GoDaddy's and Brandsight's WHOIS share their RDAP's small daily limit.
+        pending = [(i, d) for i, d in pending if not any(k in (i.registrar or "").lower() for k in SHARED_LIMIT)]
         for info, d in pending[:per_run]:
             before = info.registrant_org
             await self._whois(d, info)
@@ -554,6 +608,11 @@ class RdapClient:
         merge_info(info, got)
         return (info.registrant_org, info.registrant_region, len(info.contacts)) != before
 
+    def _seed_block(self, n: Netblock) -> bool:
+        from ..orgnames import any_match
+        orgs = getattr(self, "seed_orgs", None)
+        return bool(orgs and n.org and any_match(n.org, orgs))
+
     def _known_net(self, ip: str) -> Netblock | None:
         """The most specific network already learned that contains `ip`.
         Large blocks (bigger than a /16, or a /32 in IPv6) are not reused
@@ -569,7 +628,9 @@ class RdapClient:
             size = _net_size(n)
             if size is None:
                 continue
-            if size > _MAX_REUSE[":" in ip] and not _hosting_net(n):
+            if size > _MAX_REUSE[":" in ip] and (not _hosting_net(n) or self._seed_block(n)):
+                # A large block of the seed's own (a carrier's) holds its
+                # customers' reassignments: ask for the address itself.
                 continue
             if best is None or size < best_size:
                 best, best_size = n, size

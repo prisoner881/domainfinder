@@ -162,11 +162,15 @@ def registrant_for_domain(tickers: dict, domain: str) -> str:
             continue
         # 'ZYNTARA CORP' is zyntaracorp.com too: the legal form is part of some labels.
         whole = "".join(re.findall(r"[a-z0-9]+", sec_title(title).lower()))
+        # 'ZYNTARA CORP' is zyntaracorporation.com: the legal form written out in full.
+        spelled = re.sub(r"(corp|inc|co)$", lambda m: {"corp": "corporation", "inc": "incorporated",
+                                                       "co": "company"}[m.group(1)], whole)
         # 'ZYNTARA DATA HOLDINGS INC' is zyntaradata.com, and zyntarareit.com
         # is 'ZYNTARA INC' with a generic word after its name.
         bare = re.sub(f"({'|'.join(HOLDING_WORDS)})$", "", run)
         suffixed = any(label == bare + w for w in LABEL_SUFFIXES)
-        if run == label or whole == label or (ticker == label and len(label) >= 3 and run.startswith(label)):
+        if run == label or whole == label or spelled == label or (
+                ticker == label and len(label) >= 3 and run.startswith(label)):
             hits[int(row.get("cik_str", 0))] = sec_title(title)
         elif len(bare) >= 4 and (bare == label or suffixed):
             loose[int(row.get("cik_str", 0))] = sec_title(title)
@@ -248,14 +252,32 @@ class EdgarSource(Source):
             return []
         cik = None
         try:
+            # "ZyntaraMobil" for "ZYNTARA MOBIL CORP": a name written run together
+            # matches the registrant's with its spaces removed.
+            joined = {normalize(o).replace(" ", "") for o in ctx.org_names} - {""}
             for row in r.json().values():
-                if any(same_org(sec_title(row.get("title", "")), o) for o in ctx.org_names):
+                title = sec_title(row.get("title", ""))
+                if any(same_org(title, o) for o in ctx.org_names) or normalize(title).replace(" ", "") in joined:
                     cik = int(row["cik_str"])
+                    ctx.sec_registrant = title
                     break
         except (ValueError, KeyError, AttributeError):
             return []
         if cik is None:
             cik = await self._former_registrant(ctx, hdr)
+        if cik is None:
+            # The certificate's or registration's name can be a subsidiary's
+            # ('Zyntara Media LLC' on zyntaracorporation.com): the registrant whose own
+            # name or ticker is the seed's label.
+            held = registrant_for_domain(r.json(), ctx.seed.domain)
+            for row in (r.json().values() if held else []):
+                if sec_title(row.get("title", "")) == held:
+                    cik = int(row["cik_str"])
+                    ctx.sec_registrant = held
+                    ctx.notes.append(f"edgar: {held}, whose name fits the seed's label (the organization names "
+                                     "found match no registrant)")
+                    ctx.sec_subsidiaries.append(held)
+                    break
         if cik is None:
             ctx.notes.append("edgar: no SEC registrant matches the seed's organization")
             return []
@@ -305,3 +327,97 @@ class EdgarSource(Source):
         from .cctld import registered_names
         found = set(await registered_names(ctx, list(out), parallel=8))
         return [c for d, c in out.items() if d in found]
+
+
+LEGAL_SPELLED = [(r"\bCORP$", "Corporation"), (r"\bINC$", "Inc."), (r"\bCO$", "Company"), (r"\bLTD$", "Limited"),
+                 (r"\bHOLDINGS?$", lambda m: m.group(0).title())]
+
+
+def spelled(name: str) -> str:
+    """A name as SEC writes it ('CBS CORP', 'VIACOM INC') with its legal form
+    spelled the way certificates write it ('ZDP Corporation', 'QUILLON Inc.');
+    crt.sh's organization search matches exactly."""
+    # SEC's state of incorporation ('ZYNTARA HOMES INC/MI/', 'QUILLON CORP/FL')
+    # is no part of the name.
+    n = re.sub(r"\s*/[A-Z]{2}/?$", "", " ".join(name.split()))
+    n = re.sub(r"[.,]+$", "", n)
+    for pat, rep in LEGAL_SPELLED:
+        n2 = re.sub(pat, rep, n, flags=re.I)
+        if n2 != n:
+            return n2
+    return n
+
+
+async def sec_former_names(http, user_agent: str, org_names: list[str]) -> list[str]:
+    """SEC's former names of the registrant the organization is (matched by
+    name in the ticker list, else by SEC's company search), newest first,
+    spelled as certificates write them. [] when none or SEC is not asked."""
+    if not user_agent or not org_names:
+        return []
+    hdr = {"User-Agent": user_agent}
+    cik = None
+    try:
+        r = await http.get(TICKERS, headers=hdr, ttl=TTL)
+        if r.ok:
+            for row in r.json().values():
+                if any(same_org(sec_title(row.get("title", "")), o) for o in org_names):
+                    cik = int(row["cik_str"])
+                    break
+        for name in ([] if cik else org_names[:2]):
+            for query in dict.fromkeys([name, search_form(name)]):
+                s = await http.get(COMPANY_SEARCH, headers=hdr, ttl=TTL,
+                                   params={"action": "getcompany", "company": query, "type": "10-K",
+                                           "owner": "include", "count": "10", "output": "atom"})
+                m = re.search(r"<cik>(\d+)</cik>.*?<conformed-name>([^<]+)</conformed-name>", s.text, re.S) \
+                    if s.ok else None
+                if m and "<entry>" in s.text and same_org(htmllib.unescape(m.group(2)), name):
+                    cik = int(m.group(1))
+                    break
+            if cik:
+                break
+        if not cik:
+            return []
+        r = await http.get(SUBMISSIONS.format(cik=cik), headers=hdr, ttl=TTL)
+        former = r.json().get("formerNames") or [] if r.ok else []
+    except Exception:  # noqa: BLE001 - enrichment never stops a run
+        return []
+    former = sorted(former, key=lambda f: f.get("to") or "", reverse=True)
+    out: list[str] = []
+    for f in former:
+        n = spelled(f.get("name", ""))
+        if n and not any(same_org(n, o) for o in [*org_names, *out]):
+            out.append(n)
+    return out
+
+
+
+async def renamed_into_group(http, user_agent: str, names: list[str], group: list[str]) -> list[str]:
+    """Of these names of companies listed with SEC (found on candidates), those
+    whose own SEC record lists a former name in the group: the seed's parent
+    under its new name ('United Parks & Resorts Inc.', formerly SeaWorld
+    Entertainment, which GLEIF still shows). [] when SEC is not asked."""
+    if not user_agent or not names or not group:
+        return []
+    hdr = {"User-Agent": user_agent}
+    try:
+        r = await http.get(TICKERS, headers=hdr, ttl=TTL)
+        by_name = {normalize(sec_title(v.get("title", ""))): int(v["cik_str"]) for v in r.json().values()} if r.ok else {}
+    except Exception:  # noqa: BLE001 - enrichment never stops a run
+        return []
+    out: list[str] = []
+    for name in names[:20]:
+        cik = by_name.get(normalize(name))
+        if not cik:
+            continue
+        try:
+            s = await http.get(SUBMISSIONS.format(cik=cik), headers=hdr, ttl=TTL)
+            former = [f.get("name", "") for f in (s.json().get("formerNames") or [])] if s.ok else []
+        except Exception:  # noqa: BLE001
+            continue
+        # A former name that another listed company holds today (a split that
+        # handed the old name on, as News Corp's) says nothing of the group.
+        former = [f for f in former if f and by_name.get(normalize(sec_title(spelled(f))), cik) == cik
+                  and by_name.get(normalize(sec_title(f)), cik) == cik]
+        if any(same_org(spelled(f), g) or same_org(f, g) for f in former for g in group):
+            out.append(name)
+    return out

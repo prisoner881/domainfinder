@@ -20,6 +20,11 @@ class Strength(str, Enum):
 CAP_NOTES = ("registration_only", "no_control", "redirect_only", "operated_for_client")
 # Warnings about attested domains (unregistered, for sale, another registrant).
 WARN_NOTES = ("attested_warning",)
+# Rules that decide a row's class without points of their own: their reason is
+# printed too ("why: ..."), so a reader sees why a domain is in review or rejected.
+WHY_NOTES = ("independent_business", "registrar_not_asked", "public_body_zone", "name_only", "government_domain",
+             "foreign_government", "provider_customer", "ns_pair_only", "inhouse_ns_only", "other_org_domain", "redirect_convergence", "wikidata_sub_org", "provider_customer_registered", "other_listed_company",
+             "provider_service_only", "redirect_to_rejected")
 
 
 @dataclass

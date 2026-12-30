@@ -68,6 +68,32 @@ def combine(results: list[set[str]], how: str) -> set[str]:
 
 
 
+async def ns_registered_to_org(ctx: SourceContext, ns_domain: str) -> bool:
+    """The nameservers' own domain is registered to the seed's organization."""
+    from ..orgnames import any_match
+
+    if not ns_domain or ctx.collectors is None or getattr(ctx.collectors, "rdap", None) is None:
+        return False
+    # Not for a seed that sells DNS (its own DNS domain serves its customers),
+    # nor for a known DNS service.
+    prov = PROVIDER.get()
+    if prov is not None and prov.active:
+        return False
+    from ..data import load as load_data
+
+    data = load_data()
+    if data.is_shared_dns(ns_domain) or data.is_selectable_dns(ns_domain):
+        return False
+    try:
+        rdap = ctx.collectors.rdap
+        info = await rdap.domain(ns_domain)
+        if not info.registrant_org and ns_domain in rdap.deferred():
+            await rdap.fetch_deferred({ns_domain})  # thin registries: the registrar holds the registrant
+    except Exception:  # noqa: BLE001 - a second opinion never breaks the source
+        return False
+    return bool(info.registrant_org and any_match(info.registrant_org, ctx.org_names))
+
+
 async def same_ns_set(ctx: SourceContext, domains: list[str], min_jaccard: float = 0.5,
                       concurrency: int = 20, attempts: int = 3, pause: float = 2.0,
                       stats: dict | None = None) -> set[str]:
@@ -81,7 +107,7 @@ async def same_ns_set(ctx: SourceContext, domains: list[str], min_jaccard: float
     from ..collectors.dnsinfo import rname_domain
 
     seed_ns = {h.lower().rstrip(".") for h in ctx.seed.ns}
-    seed_admin = rname_domain((ctx.seed.soa_rname or "").lower().rstrip("."))
+    seed_admin = rname_domain((ctx.seed.soa_rname or "").lower().rstrip("."), ctx.seed.domain)
     sem = asyncio.Semaphore(concurrency)
 
     async def ask(d: str, rtype: str):
@@ -97,17 +123,71 @@ async def same_ns_set(ctx: SourceContext, domains: list[str], min_jaccard: float
                 break
         return ans
 
+    # The seed's registry delegation and its zone can list different sets:
+    # either of the seed's sets counts.
+    seed_sets = [x for x in (seed_ns, {h.lower().rstrip(".") for h in (ctx.seed.delegation_ns or [])}) if x]
+
+    def passes(ns: set[str]) -> bool:
+        return bool(ns) and any(len(ns & ss) / len(ns | ss) >= min_jaccard for ss in seed_sets)
+
+    async def other_sides(d: str, ns: set[str]) -> list[set[str]]:
+        """The zone's own set and the registry's delegation: a resolver
+        returns whichever it cached last, and the two can differ."""
+        out: list[set[str]] = []
+        resolver = ctx.resolver
+        try:
+            if hasattr(resolver, "authoritative_ns"):
+                a = await resolver.authoritative_ns(d, sorted(ns))
+                if a.status == "ok" and a.records:
+                    out.append({h.lower().rstrip(".") for h in a.records})
+            if hasattr(resolver, "delegation_ns"):
+                from ..domains import suffix
+                parent = suffix(d)
+                if parent:
+                    b = await resolver.delegation_ns(d, parent)
+                    if b.status == "ok" and b.records:
+                        out.append({h.lower().rstrip(".") for h in b.records})
+        except Exception:  # noqa: BLE001 - a second opinion never drops a domain
+            pass
+        return out
+
     async def check(d: str) -> str | None:
         ans = await ask(d, "NS")
         if stats is not None and ans.status != "error":
             stats["answered"] = stats.get("answered", 0) + 1
         ns = {h.lower().rstrip(".") for h in ans.records}
-        if not (ns and seed_ns and len(ns & seed_ns) / len(ns | seed_ns) >= min_jaccard):
-            return None
+        prov = PROVIDER.get()
+        if ns and all(registrable(h) == ctx.seed.domain for h in ns) and not (prov and prov.active):
+            # Delegated to nameservers under the seed's own domain (the
+            # registry's side, while its zone names the seed's DNS provider):
+            # the organization's own DNS. A candidate; the scorer weighs it.
+            return d
+        if not passes(ns):
+            if not (ns and any(ns & ss for ss in seed_sets)):
+                return None
+            # Partly matching: only a zone naming the seed's administrator is
+            # worth reading from the other side (one SOA query rules out the
+            # pool's other tenants first).
+            if seed_admin:
+                soa = await ask(d, "SOA")
+                parts = (soa.records[0].split() if soa.records else [])
+                if len(parts) > 1 and rname_domain(parts[1].lower().rstrip("."), d) != seed_admin:
+                    return None  # another administrator named; no SOA record is no answer
+            if stats is not None:
+                stats["reread"] = stats.get("reread", 0) + 1
+            if not any(passes(x) for x in await other_sides(d, ns)):
+                return None
         if seed_admin:
             soa = await ask(d, "SOA")
             parts = (soa.records[0].split() if soa.records else [])
-            admin = rname_domain(parts[1].lower().rstrip(".")) if len(parts) > 1 else None
+            if soa.status == "error" or len(parts) < 2:
+                # No answer, or an answer without an SOA record, is not another
+                # administrator: keep the candidate (the scorer checks it
+                # again) rather than drop it unseen.
+                if stats is not None:
+                    stats["soa_unanswered"] = stats.get("soa_unanswered", 0) + 1
+                return d
+            admin = rname_domain(parts[1].lower().rstrip("."), d) if len(parts) > 1 else None
             if admin != seed_admin:
                 return None
         return d
@@ -120,7 +200,7 @@ def provider_admin(ctx: SourceContext) -> bool:
     nameservers' own domain, or a DNS provider's), not the organization's."""
     from ..collectors.dnsinfo import rname_domain
 
-    admin = rname_domain((ctx.seed.soa_rname or "").lower().rstrip("."))
+    admin = rname_domain((ctx.seed.soa_rname or "").lower().rstrip("."), ctx.seed.domain)
     if not admin or admin == ctx.seed.domain:
         return False
     data = load_data()
@@ -152,14 +232,20 @@ class HackerTargetSource(Source):
 
     async def candidates(self, ctx: SourceContext) -> list[Candidate]:
         hosts, how = pivot_hosts(ctx.seed.ns, ctx.seed.domain)
+        if how == "union":
+            # The registry and the zone can list different servers (four at
+            # the registry, a pair in each zone copy), and HackerTarget's list
+            # for one pair can be short: one host of the other set as well.
+            other, _ = pivot_hosts([h for h in (ctx.seed.delegation_ns or []) if h not in ctx.seed.ns],
+                                   ctx.seed.domain, limit=1)
+            hosts += [h for h in other if h not in hosts]
         if not hosts:
             ctx.notes.append("hackertarget: seed NS is shared hosting; reverse NS skipped")
             return []
         results = []
         capped: list[tuple[str, str]] = []  # (host, last name returned) for lists cut at the free-tier cap
         for h in hosts:
-            r = await ctx.http.get("https://api.hackertarget.com/findshareddns/", params={"q": h}, ttl=TTL, retries=1,
-                                   valid=lambda resp: not hackertarget_error(resp.text))
+            r = await ht_get(ctx.http, h)
             body = r.text.strip()
             if not r.ok or hackertarget_error(body):
                 ctx.notes.append(f"hackertarget: {h}: {body[:80] or r.status}")
@@ -180,6 +266,10 @@ class HackerTargetSource(Source):
             # (zdpdns.com, zdp.net, zynt.com for zyntara.com).
             own_ns = (registrable(h) == ctx.seed.domain or brand_ns(ctx, registrable(h) or "")
                       or await ns_on_own_network(ctx, h))
+            if not own_ns and how == "union" and len(found) >= SHARED_NS_COUNT:
+                # A DNS domain registered to the organization itself is its own
+                # DNS, however many zones it serves (pgrdns.com for "PGR").
+                own_ns = await ns_registered_to_org(ctx, registrable(h) or "")
             if how == "union" and len(found) >= SHARED_NS_COUNT and not own_ns:
                 # Not the seed's own nameserver: a DNS service shared by many
                 # unrelated domains. Don't pull them in; tell the scorer.
@@ -205,7 +295,11 @@ class HackerTargetSource(Source):
             doms = await same_ns_set(ctx, pool, stats=stats)
             answered = stats.get("answered", 0)
             ctx.notes.append(f"hackertarget: {len(doms)} of {len(pool)} listed domains have the seed's NS set "
-                             f"and zone administrator (lists capped, checked by DNS; {answered} answered)")
+                             f"and zone administrator (lists capped, checked by DNS; {answered} answered"
+                             + (f"; {stats['soa_unanswered']} kept although their SOA got no answer"
+                                if stats.get("soa_unanswered") else "")
+                             + (f"; {stats['reread']} partly matching set(s) re-read from the zone and the registry"
+                                if stats.get("reread") else "") + ")")
             # The lists are capped, so the count is a lower bound; and a
             # lookup that fails is not a non-match. A large share of the
             # domains that did answer carrying the seed's very set is as
@@ -234,7 +328,7 @@ CDN_NETBLOCK = re.compile(r"cloudflare|akamai|fastly|sucuri|incapsula|imperva|am
                           r"stackpath|limelight|edgio|azurefd|google.*cdn", re.I)
 # A reverse-IP answer this long means shared hosting, not the seed's own server.
 SHARED_IP_COUNT = 50
-REVERSE_IP_MAX_ADDRESSES = 2
+REVERSE_IP_MAX_ADDRESSES = 4  # a round-robin pair of web servers can each hold half the sites
 
 
 def brand_ns(ctx: SourceContext, domain: str) -> bool:
@@ -274,7 +368,7 @@ async def ns_on_own_network(ctx: SourceContext, host: str) -> bool:
     return False
 
 
-def own_addresses(fp, limit: int = REVERSE_IP_MAX_ADDRESSES, orgs=()) -> list[str]:
+def own_addresses(fp, limit: int = 2, orgs=()) -> list[str]:
     """A domain's IPv4 addresses worth a reverse-IP lookup: in a netblock
     registered to an organization of its own, not to a CDN, cloud or hosting
     provider (their addresses front unrelated customers and rotate). An
@@ -312,13 +406,18 @@ def organization_addresses(fp, orgs) -> set[str]:
 
 
 async def reverse_ip(http, ips: list[str], notes: list[str], label: str = "hackertarget-ip",
-                     own: set[str] = frozenset()) -> dict[str, str]:
+                     own: set[str] = frozenset(), useful: int = 0) -> dict[str, str]:
     """Registrable domains HackerTarget lists on each address ({domain: ip}),
     leaving out addresses that serve SHARED_IP_COUNT or more domains, unless
     the address is in the organization's own network (`own`): a company puts
-    hundreds of its registrations on one redirect server."""
+    hundreds of its registrations on one redirect server. With `useful`, stops
+    once that many addresses were used: a shared one found on the way does
+    not take the place of the next."""
     out: dict[str, str] = {}
+    used = 0
     for ip in ips:
+        if useful and used >= useful:
+            break
         r = await http.get("https://api.hackertarget.com/reverseiplookup/", params={"q": ip}, ttl=TTL,
                            retries=1, valid=lambda resp: not hackertarget_error(resp.text))
         body = r.text.strip()
@@ -335,6 +434,7 @@ async def reverse_ip(http, ips: list[str], notes: list[str], label: str = "hacke
         elif len(found) >= SHARED_IP_COUNT:
             notes.append(f"{label}: {ip} hosts {len(found)}+ domains: shared hosting, not used")
             continue
+        used += 1
         for d in found:
             out.setdefault(d, ip)
     return out
@@ -343,28 +443,71 @@ async def reverse_ip(http, ips: list[str], notes: list[str], label: str = "hacke
 # The organization's own nameservers serve its own zones; a host that serves
 # more than this is a DNS service for others.
 OWN_NS_MAX = 100
-OWN_NS_MAX_HOSTS = 2
+OWN_NS_MAX_HOSTS = 3  # nameserver domains asked (one host each: ns1 and ns2 serve the same zones)
 
 
-async def reverse_ns(http, hosts: list[str], notes: list[str], label: str = "hackertarget-ns") -> dict[str, str]:
+async def ht_get(http, host: str, pause: float = 10.0):
+    """HackerTarget's list for one nameserver; a "temporarily unavailable"
+    answer is asked once more after a pause."""
+    import asyncio
+
+    url = "https://api.hackertarget.com/findshareddns/"
+    r = await http.get(url, params={"q": host}, ttl=TTL, retries=1, valid=lambda resp: not hackertarget_error(resp.text))
+    if "temporarily unavailable" in (r.text or "").lower():
+        await asyncio.sleep(pause)
+        r = await http.get(url, params={"q": host}, ttl=TTL, retries=1,
+                           valid=lambda resp: not hackertarget_error(resp.text))
+    return r
+
+
+async def reverse_ns(http, hosts: list[str], notes: list[str], label: str = "hackertarget-ns",
+                     max_ok: int = 0, own_domain: str = "", own_ns_domains: set[str] = frozenset()) -> dict[str, str]:
     """Registrable domains HackerTarget lists as delegated to each host
-    ({domain: host}), leaving out hosts that serve OWN_NS_MAX or more."""
+    ({domain: host}), leaving out hosts that serve OWN_NS_MAX or more. With
+    `max_ok`, stops after that many hosts gave a usable list: a host that
+    errors or is a DNS service does not use up a place."""
     out: dict[str, str] = {}
+    ok = 0
+    asked: list[str] = []
+    done: set[str] = set()  # nameserver domains that gave a usable list (one host each)
     for h in hosts:
-        r = await http.get("https://api.hackertarget.com/findshareddns/", params={"q": h}, ttl=TTL,
-                           retries=1, valid=lambda resp: not hackertarget_error(resp.text))
+        if max_ok and ok >= max_ok:
+            break
+        if (registrable(h) or h) in done:
+            continue
+        asked.append(h)
+        r = await ht_get(http, h)
         body = r.text.strip()
         if not r.ok or hackertarget_error(body):
             notes.append(f"{label}: {h}: {body[:80] or r.status}")
             if hackertarget_quota(body):
                 break
             continue
-        found = {d for d in (registrable(x.strip()) for x in body.splitlines()) if d}
-        if len(found) >= OWN_NS_MAX:
+        lines = [x.strip() for x in body.splitlines() if x.strip()]
+        if len(lines) >= HT_CAP:
+            notes.append(f"{label}: {h} answered with the free tier's {HT_CAP} rows, alphabetically up to {lines[-1]}: later names were not seen")
+        found = {d for d in (registrable(x) for x in lines) if d}
+        if len(found) >= OWN_NS_MAX and (own_domain and registrable(h) == own_domain
+                                         or registrable(h) in own_ns_domains):
+            # A nameserver under the seed's own domain, or under the domain
+            # the seed itself delegates to, is the organization's own DNS,
+            # however many of its registrations it serves.
+            notes.append(f"{label}: {h} serves {len(found)}+ domains, the organization's own DNS: used")
+        elif len(found) >= OWN_NS_MAX:
             notes.append(f"{label}: {h} serves {len(found)}+ domains: a DNS service, not used")
             continue
+        if not found:
+            # An empty list ("No DNS server records found"): nothing to use,
+            # so the place goes to the next host.
+            continue
+        ok += 1
+        done.add(registrable(h) or h)
         for d in found:
             out.setdefault(d, h)
+    left = [h for h in hosts if h not in asked and (registrable(h) or h) not in done]
+    if max_ok and ok >= max_ok and left:
+        notes.append(f"{label}: stopped after {max_ok} usable nameserver domain(s); not asked: {', '.join(left[:6])}")
+    reverse_ns.asked = asked
     return out
 
 

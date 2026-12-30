@@ -47,6 +47,7 @@ class ReferenceData:
     privacy_proxies: tuple[str, ...]
     registrar_families: tuple[tuple[str, str], ...] = ()
     common_third_party: frozenset[str] = frozenset()
+    dealer_platforms: frozenset[str] = frozenset()
     holding_registrars: dict[str, str] = field(default_factory=dict)  # holding IP / NS domain -> registrar
     _org_res: tuple[re.Pattern, ...] = field(default=(), repr=False)
 
@@ -164,5 +165,6 @@ def load() -> ReferenceData:
         registrar_families=tuple(tuple(line.split(" ", 1)) for line in _read_lines("registrar_families.txt")),
         privacy_proxies=tuple(_read_lines("privacy_proxies.txt")),
         common_third_party=frozenset(_read_lines("common_third_party.txt")),
+        dealer_platforms=frozenset(_read_lines("dealer_platforms.txt")),
         _org_res=tuple(re.compile(r"(?<![a-z0-9])" + re.escape(o) + r"(?![a-z0-9])") for o in orgs),
     )

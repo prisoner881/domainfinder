@@ -268,15 +268,17 @@ async def windowed_search(http: Http, params: dict[str, str], timeout: float, fa
     def label_of(w):
         return f"{w[0] or '…'}..{w[1] or '…'}"
 
-    async def ask(w):
+    lost: list[tuple[str, str]] = []  # windows that got no answer, asked again at the end
+
+    async def ask(w, record=True):
         p = dict(params)
         if w[0]:
             p["not_after_from"] = w[0]
         if w[1]:
             p["not_after_to"] = w[1]
         rows = await crtsh_json(http, p, timeout)
-        if rows is None and failed is not None:
-            failed.append(label_of(w))
+        if rows is None and record:
+            lost.append(w)
         return rows
 
     seen: set[str] = set()
@@ -322,6 +324,25 @@ async def windowed_search(http: Http, params: dict[str, str], timeout: float, fa
                     to_split.append(h)  # still cut and still finding domains: split further
                 else:
                     cut += 1  # cut, but nothing new here: leave this branch
+    # Windows that got no answer are usually one-off failures: ask each once
+    # more; one lost twice is asked in halves (smaller answers fail less).
+    for w in list(lost):
+        rows = await ask(w, record=False)
+        if rows is not None:
+            answers.append(rows)
+            fresh(rows)
+            continue
+        halves = _halves(w)
+        for h in halves or [w]:
+            rows = await ask(h, record=False) if halves else None
+            if rows is None:
+                if failed is not None:
+                    failed.append(label_of(h))
+                continue
+            answers.append(rows)
+            fresh(rows)
+            if rows.truncated:
+                cut += 1
     return answers, cut
 
 
@@ -334,16 +355,33 @@ class CrtshOrgSource(Source):
             ctx.notes.append("crtsh-org: no organization name known for the seed (use --org)")
             return []
         hits: dict[str, CtOrgHit] = {}
-        for forms in search_forms(ctx.org_names[:3]):
+        # The organization's own former legal names (a renamed company's older
+        # certificates) are searched after its current ones.
+        names = ctx.org_names[:3] + [n for n in ctx.former_names[:2] if n not in ctx.org_names]
+        match = ctx.org_names + ctx.former_names
+        former = {n.lower() for n in ctx.former_names if n not in ctx.org_names}
+        current_found: set[str] | None = None
+        for forms in search_forms(names):
+            if current_found is None and any(f.lower() in former or f.lower().replace(" & ", " and ") in former
+                                             for f in forms):
+                current_found = set(hits)  # the current names come first
             for extra in ({"exclude": "expired"}, {}):
                 for org in forms:
                     rows = await crtsh_json(ctx.http, {"O": org, **extra}, self.settings.crtsh_timeout)
                     if rows is None:
                         ctx.notes.append(f"crtsh-org: query O={org!r} {extra or ''} failed")
                         continue
-                    collect_org_hits(rows, ctx.org_names, hits)
-                    if not rows.truncated:
+                    collect_org_hits(rows, match, hits)
+                    # The web API standing in for a database search that got no
+                    # answer (crt.sh's statement timeout on a large organization)
+                    # is no complete answer, however few rows it gave: ask by
+                    # expiry windows as for a cut-off answer.
+                    stand_in = rows.backend == "web" and bool(SOURCE_PROXY.get())
+                    if not rows.truncated and not stand_in:
                         break  # the first form finds everything the next one does
+                    if stand_in:
+                        ctx.notes.append(f"crtsh-org: O={org!r} {extra or ''} got no database answer (the web API "
+                                         f"stood in with {len(rows):,} rows): asked by expiry windows")
                     if SOURCE_PROXY.get():
                         # Past the row limit crt.sh returns an arbitrary slice, another one
                         # each run: ask again one expiry window at a time (the shared
@@ -353,7 +391,7 @@ class CrtshOrgSource(Source):
                         windows, cut = await windowed_search(ctx.http, {"O": org, **extra},
                                                              self.settings.crtsh_timeout, lost, skipped)
                         for w in windows:
-                            collect_org_hits(w, ctx.org_names, hits)
+                            collect_org_hits(w, match, hits)
                         ctx.notes.append(f"crtsh-org: O={org!r} {extra or ''} past the {rows.cap:,}-row limit: asked "
                                          f"again in {len(windows)} expiry window(s)"
                                          + (f", {cut} still cut off" if cut else "")
@@ -363,6 +401,17 @@ class CrtshOrgSource(Source):
                     route = "database" if rows.backend == "database" else "web API"
                     ctx.notes.append(f"crtsh-org: O={org!r} hit the {rows.cap:,}-row limit of crt.sh's "
                                      f"{route}; results truncated")
+        if current_found is not None:
+            added = set(hits) - current_found
+            if len(added) >= FORMER_FLOOD_MIN and len(added) > FORMER_FLOOD_RATIO * max(len(current_found), 1):
+                # A former name on many times more domains than the current
+                # ones: a company that still issues its customers' certificates
+                # under it (a hosting or marketing-cloud business), not its own.
+                for d in added:
+                    hits.pop(d, None)
+                ctx.notes.append(f"crtsh-org: the former name(s) found {len(added):,} more domains, over "
+                                 f"{FORMER_FLOOD_RATIO}x the {len(current_found):,} of the current name(s): "
+                                 "its certificates are its customers', not used")
         hits.pop(ctx.seed.domain, None)
         ctx.ct_org_domains.update(hits)
         out = make_candidates(hits.keys(), self.name, ctx.seed.domain)
@@ -370,6 +419,10 @@ class CrtshOrgSource(Source):
             h = hits[c.domain]
             c.sources[self.name] = f"{h.count} cert(s) O={h.org}, latest expiry {h.latest_not_after[:10]}"
         return out
+
+
+FORMER_FLOOD_MIN = 1000  # domains a former name adds before it can be judged a customers' name
+FORMER_FLOOD_RATIO = 10  # ... and over this many times what the current names found
 
 
 class CrtshDomainSource(Source):

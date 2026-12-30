@@ -68,7 +68,9 @@ def extract_copyright(html: str) -> list[str]:
     Inc."), last notice first (the footer). Scripts, styles and comments are
     skipped (font licenses in CSS name the font foundry), and so are agency
     credits ("Website by …")."""
-    text = ANY_TAG.sub(" \n ", NON_TEXT.sub(" ", html[-400_000:]))
+    # Scripts and styles first, over the whole page: a footer can sit a
+    # megabyte before the end when page data follows it.
+    text = ANY_TAG.sub(" \n ", NON_TEXT.sub(" ", html[-4_000_000:]))[-400_000:]
     text = htmllib.unescape(text).replace("\xa0", " ")
     out: list[str] = []
     for m in COPYRIGHT.finditer(text):

@@ -201,7 +201,7 @@ def test_wikidata_query_matches_the_website_exactly():
     v = website_variants("zdp.com")
     assert "https://www.zdp.com/" in v and "http://zdp.com" in v and len(v) == 8
     q = build_query("zdp.信息")
-    assert "<https://www.zdp.xn--vuq861b/>" in q and "wdt:P856" in q and "wdt:P355" in q
+    assert "<https://www.zdp.xn--vuq861b/>" in q and "wdt:P856" in q and "ps:P355" in q and "pq:P582" in q
 
 
 @respx.mock

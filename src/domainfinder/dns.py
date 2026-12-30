@@ -21,6 +21,9 @@ DEFAULT_TTL = 300
 MAX_TTL = 7 * 86400
 
 
+RETRY_PAUSE = 2.0  # seconds before a failed lookup is asked once more
+
+
 @dataclass
 class DnsAnswer:
     status: str  # ok | nxdomain | nodata | error
@@ -230,6 +233,29 @@ class Resolver:
         self._auth_failures += 1
         return DnsAnswer("error", error=last)
 
+    async def authoritative_a(self, domain: str, nameservers: list[str], max_servers: int = 4) -> list[str]:
+        """The domain's A records as each of its own nameservers gives them,
+        united: an organization's nameservers can disagree (one answers with
+        the address, another with nothing). [] on any failure."""
+        import dns.exception
+        import dns.flags
+        import dns.message
+        import dns.rcode
+        import dns.rdatatype
+
+        found: set[str] = set()
+        for host in nameservers[:max_servers]:
+            addrs = await self.query(host, "A")
+            for ip in [r for r in addrs.records if r.count(".") == 3][:1]:
+                try:
+                    resp = await self._ask_server(dns.message.make_query(domain, "A"), ip)
+                except (dns.exception.DNSException, OSError, ValueError):
+                    continue
+                if resp.rcode() != dns.rcode.NOERROR or not (resp.flags & dns.flags.AA):
+                    continue
+                found |= {rr.to_text() for rrset in resp.answer if rrset.rdtype == dns.rdatatype.A for rr in rrset}
+        return sorted(found)
+
     async def _ask_server(self, q, ip: str):
         """Put the question to one nameserver: directly, or through the shared cache's DNS listener (it asks
         the server itself, from its own addresses, and keeps the reply) when one is set. The listener echoes
@@ -369,6 +395,11 @@ class Resolver:
         ans = await (self._system(name, rtype) if mode == "system" else self._doh(name, rtype))
         if ans.status == "error" and mode == "system":
             ans = await self._doh(name, rtype)
+        if ans.status == "error":
+            # A lookup error (timeout, SERVFAIL) is not an answer, and answers
+            # that come and go drop real evidence: once more after a pause.
+            await asyncio.sleep(RETRY_PAUSE)
+            ans = await (self._system(name, rtype) if mode == "system" else self._doh(name, rtype))
         if ans.status != "error":
             self._store(key, ans)
         return ans

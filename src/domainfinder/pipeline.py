@@ -15,14 +15,14 @@ from .collectors.gleif import country_code, prefer_named_parent, seed_family
 from .collectors.rdap import RdapClient
 from .config import Settings
 from .dns import Resolver
-from .domains import label, registrable, suffix
+from .domains import label, registrable, suffix, url_host
 from .collectors.web import chain_domains, own_page
 from .fingerprint import Collectors, fingerprint
 from .entra import domain_tenant
 from .http import Http
-from .models import Candidate, Classification, Fingerprint, Result
+from .models import Candidate, Classification, Evidence, Fingerprint, Result, Strength
 from .orgnames import any_match as any_match_name
-from .orgnames import brand_fit, is_meaningful, same_org
+from .orgnames import brand_fit, is_meaningful, normalize, same_org
 from .provider import CURRENT as PROVIDER
 from .provider import detect as provider_detect
 from .rootcheck import RootCheck, check_root
@@ -70,6 +70,12 @@ class RunReport:
         return sorted(
             (r for r in self.results if r.classification is cls), key=lambda r: (-r.score, r.domain)
         )
+
+
+# The second pass, which verifies what owned domains point to (strongest kind
+# first), always gets at least 1/SECOND_PASS_RESERVE of the cap, on top of it.
+SECOND_PASS_RESERVE = 20
+SECOND_PASS_ORDER = {"redirect-target": 0, "csp": 1, "cert-san": 2, "ct-san": 2, "acq-ct": 3, "hackertarget-ip": 4}
 
 
 def _cap_order(c: Candidate) -> tuple:
@@ -332,6 +338,8 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
             copyright_note = (f"organization: {held!r} from SEC EDGAR, whose registrant name or ticker is the "
                               "seed's label (no certificate, registration or homepage names one)")
     seed_fp.org_names = org_names
+    if hasattr(collectors.rdap, "seed_orgs"):
+        collectors.rdap.seed_orgs = list(org_names)
     fam, gleif_note = None, ""
     if settings.gleif and org_names:
         tick("looking up the organization in GLEIF")
@@ -373,6 +381,21 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
     PROVIDER.set(provider)
     ctx = SourceContext(seed=seed_fp, settings=settings, collectors=collectors,
                         org_names=org_names, brand_labels=brand_labels)
+    if fam:
+        # Only the entity's own former names: a subsidiary's old name may have
+        # gone with a business since sold.
+        ctx.former_names = [n for n in fam.entity.former_names
+                            if is_meaningful(n) and not any_match_name(n, org_names)][:3]
+    if settings.sec_user_agent and org_names and not provider.active:
+        # SEC keeps a registrant's former names (GLEIF often has none): a
+        # renamed company's older certificates carry them. Not for a provider
+        # seed: its old name is on its customers' certificates too.
+        from .sources.edgar import sec_former_names
+        sec_former = [n for n in await sec_former_names(collectors.http, settings.sec_user_agent, org_names)
+                      if is_meaningful(n) and not any_match_name(n, [*org_names, *ctx.former_names])]
+        if sec_former:
+            ctx.former_names = (sec_former + ctx.former_names)[:4]
+            ctx.notes.append(f"edgar: former names searched in CT: {', '.join(sec_former[:4])}")
     if provider.active:
         ctx.notes.append(provider.note())
     if tls_note:
@@ -514,6 +537,7 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
     for n in ctx.sec_subsidiaries:
         if is_meaningful(n):
             add_name(n)
+
     if attested_set:
         scoring_orgs += await attested_names(collectors, items, attested_set, org_names, ctx)
     profile = SeedProfile.build(seed_fp, scoring_orgs, brand_labels)
@@ -521,9 +545,63 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
     scorer = Scorer(profile, settings.high_threshold, settings.review_threshold,
                     ctx.ct_org_domains, ctx.subsidiary_names, ctx.shared_ns_domains, ctx.ct_cocerts)
     scorer.attested = attested_set
-    scorer.former_orgs = [n for n in (fam.former_names() if fam else []) if not any_match(n, scoring_orgs)]
+    scorer.former_orgs = [n for n in dict.fromkeys([*(fam.former_names() if fam else []), *ctx.former_names])
+                          if not any_match(n, scoring_orgs)]
+    # Wikidata's current subsidiaries: a registrant naming one is neither
+    # counted for nor against (the lists lag behind sales), and it is a
+    # registration tie for the affiliates rule.
+    scorer.wikidata_subs = [n for n in ctx.wikidata_subsidiaries
+                            if is_meaningful(n) and len(normalize(n)) >= 4 and not any_match(n, scoring_orgs)]
     parent = gov_parent_org(seed_fp, org_names)
     scorer.parent_orgs = [parent] if parent else []
+    scorer.other_companies = await listed_companies(collectors.http, settings)
+    from .verify import core_name
+    scorer.other_cores = {c for c in (core_name(n) for n in scorer.other_companies) if len(c.split()) >= 2}
+    scorer.sec_subs = list(ctx.sec_subsidiaries)
+    # The seed's own SEC registrant and its GLEIF parents are its group, not
+    # another company (Verizon Communications for a Verizon subsidiary's seed).
+    # The seed's own SEC registrant and its GLEIF parents, under their current
+    # SEC names as well (a parent renamed since GLEIF recorded it), are its
+    # group, never "another company".
+    parents = [p.legal_name for p in ((fam.direct_parent, fam.ultimate_parent) if fam else ()) if p]
+    own_group = [n for n in [ctx.sec_registrant, *parents] if n]
+    if settings.sec_user_agent and scorer.other_companies:
+        # Listed-company names found on candidates whose SEC record shows a
+        # former name of the seed's group or organization: the group renamed.
+        from .sources.edgar import renamed_into_group
+        seen_names = list(dict.fromkeys(
+            n for fp, _ in items
+            for n in [fp.cert.subject_org, fp.rdap.registrant_org, *fp.web.copyright_orgs]
+            if n and len(normalize(n).split()) >= 2 and normalize(n) in scorer.other_companies
+            and not any_match(n, [*own_group, *scoring_orgs])))
+        # Matched against the seed's registered group only (its SEC registrant
+        # and GLEIF parents): its other names can be a holding entity shared
+        # by separate companies, or a spin-off's former name.
+        renamed = await renamed_into_group(collectors.http, settings.sec_user_agent, seen_names,
+                                           list(own_group)) if own_group else []
+        if renamed:
+            own_group += renamed
+            ctx.notes.append("edgar: renamed, still the organization's group: " + ", ".join(renamed[:5]))
+    if not own_group and scorer.other_companies:
+        # The seed's own listed company, when nothing registered names it:
+        # the one its own homepage (or the page it redirects to) names in its
+        # copyright notice, by exact name ('Zyntara Sports Corp.' on
+        # a renamed company's site).
+        for name in seed_fp.web.copyright_orgs or []:
+            if len(normalize(name).split()) >= 2 and normalize(name) in scorer.other_companies:
+                own_group.append(name)
+                ctx.notes.append(f"organization: {name!r}, a company listed with SEC, is named by the seed's own page: "
+                                 "its group")
+                break
+    scorer.own_group = own_group
+    # Wikidata lags behind spin-offs: a "subsidiary" that is itself listed
+    # with SEC, and that neither the Exhibit 21 nor GLEIF names, is a
+    # separate company now.
+    listed_subs = listed_separately(scorer.wikidata_subs, scorer.other_companies,
+                                    [*ctx.sec_subsidiaries, *(fam.names() if fam else [])])
+    if listed_subs:
+        scorer.wikidata_subs = [n for n in scorer.wikidata_subs if n not in listed_subs]
+        ctx.notes.append("wikidata: listed separately with SEC, not counted as subsidiaries: " + ", ".join(listed_subs[:5]))
     if parent:
         ctx.notes.append(f"org: {parent!r} is the .gov registrant for every agency under it, not the seed's own "
                          f"name; a domain naming it is neither counted for nor against the seed")
@@ -552,6 +630,9 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
     hop_from = [r for r in results if not (r.domain in attested_set and set(r.sources) == {"attested"})]
     if settings.acquisitions and pseudo_on("acq-ct"):
         names = acquisition_names(hop_from, org_names)
+        names = await drop_other_registrants(collectors.http, settings, names, org_names,
+                                             [*ctx.sec_subsidiaries, *(fam.names() if fam else []),
+                                              *scorer.own_group], ctx.notes)
         for name, origin in names:
             hits: dict = {}
             for extra in ({"exclude": "expired"}, {}):
@@ -585,13 +666,20 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
         counts = Counter(ip for r in hop_from if r.classification is Classification.OWNED and r.domain in fps
                          for ip in own_addresses(fps[r.domain], limit=8, orgs=scorer.seed.org_names)
                          if ip not in ctx.reverse_ip_done)
-        ips = [ip for ip, n in counts.most_common(REVERSE_IP_MAX_ADDRESSES) if n >= 2]
+        own = set() if scorer._provider_seed() else {
+            ip for r in hop_from if r.classification is Classification.OWNED and r.domain in fps
+            for ip in organization_addresses(fps[r.domain], scorer.seed.org_names)}
+        # Addresses in the organization's own network first, then by how many
+        # owned domains use them: a cloud address shared by a few new finds
+        # must not take the place of the organization's own web server.
+        ranked = sorted(((ip, n) for ip, n in counts.items() if n >= 2), key=lambda x: (x[0] not in own, -x[1]))
+        ips = [ip for ip, _ in ranked[:2 * REVERSE_IP_MAX_ADDRESSES]]
         if ips:
+            notes_before = len(ctx.notes)
+            found = await reverse_ip(collectors.http, ips, ctx.notes, own=own, useful=REVERSE_IP_MAX_ADDRESSES)
+            asked = {ip for ip in ips if any(ip in n for n in ctx.notes[notes_before:])} | set(found.values())
+            ips = [ip for ip in ips if ip in asked] or ips[:REVERSE_IP_MAX_ADDRESSES]
             ctx.reverse_ip_done.update(ips)
-            own = set() if scorer._provider_seed() else {
-                ip for r in hop_from if r.classification is Classification.OWNED and r.domain in fps
-                for ip in organization_addresses(fps[r.domain], scorer.seed.org_names)}
-            found = await reverse_ip(collectors.http, ips, ctx.notes, own=own)
             fresh = {d: ip for d, ip in found.items() if d not in known and d != seed}
             for d, ip in fresh.items():
                 c = Candidate(domain=d, sources={"hackertarget-ip": f"hosted on {ip}, an address of owned domains"})
@@ -613,13 +701,49 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
         fps = {fp.domain: fp for fp, _ in items}
         owned = {r.domain for r in hop_from if r.classification is Classification.OWNED} | {seed}
         seed_ns = {h.lower().rstrip(".") for h in seed_fp.ns}
-        counts = Counter(h.lower().rstrip(".") for r in hop_from
-                         if r.classification is Classification.OWNED and r.domain in fps
-                         for h in fps[r.domain].ns
-                         if registrable(h.lower().rstrip(".")) in owned and h.lower().rstrip(".") not in seed_ns)
-        hosts = [h for h, _ in counts.most_common(OWN_NS_MAX_HOSTS)]
+        from .data import load as load_data
+        dns_data = load_data()
+        # The domains the seed itself delegates to, when owned and not a DNS
+        # provider's: the organization's in-house DNS (zyntara.com's
+        # servers for zyntaracorp.com). Its other hosts (ns1, ns3) are
+        # looked for on every verified candidate, not only on owned ones:
+        # the domains that use them may all still be waiting to be found.
+        inhouse = set() if scorer._provider_seed() else {
+            registrable(h) for h in seed_ns
+            if registrable(h) in owned and not dns_data.is_shared_dns(h) and not dns_data.is_selectable_dns(h)}
+        def sides(fp) -> set[str]:
+            return {h.lower().rstrip(".") for h in [*fp.ns, *(fp.delegation_ns or [])]}
+
+        # The registry and the zone can name different in-house servers (ns,
+        # ns2 at the registry; ns1e, ns3e in the zone): a row whose servers
+        # are all the seed's own is asked for its zone's own set as well
+        # (a capped sample).
+        zone_side: dict[str, set[str]] = {}
+        ask_zone = getattr(collectors.resolver, "authoritative_ns", None)
+        if inhouse and ask_zone is not None:
+            sample = [fps[r.domain] for r in hop_from if r.domain in fps and r.classification is Classification.OWNED
+                      and sides(fps[r.domain]) and sides(fps[r.domain]) <= seed_ns][:INHOUSE_ZONE_SAMPLE]
+            for fp in sample:
+                try:
+                    ans = await ask_zone(fp.domain, list(fp.ns))
+                except Exception:  # noqa: BLE001 - a sample lookup never stops the run
+                    continue
+                if ans.status == "ok" and ans.records:
+                    zone_side[fp.domain] = {h.lower().rstrip(".") for h in ans.records}
+
+        counts = own_ns_host_counts(hop_from, fps, zone_side, seed_ns, owned, inhouse)
+        # Most used first, one nameserver domain after another; the next host
+        # of a domain is asked only when the one before gave nothing usable.
+        hosts = [h for h, _ in counts.most_common()][:OWN_NS_MAX_HOSTS * 6]
+        if scorer._provider_seed():
+            # A provider's other nameserver domains host its customers' zones
+            # (centurylinkservices.net at lumen.com): only hosts under the
+            # seed's own domain are asked.
+            hosts = [h for h in hosts if registrable(h) == seed]
         if hosts:
-            found = await reverse_ns(collectors.http, hosts, ctx.notes)
+            found = await reverse_ns(collectors.http, hosts, ctx.notes, max_ok=OWN_NS_MAX_HOSTS,
+                                     own_domain="" if scorer._provider_seed() else seed,
+                                     own_ns_domains=inhouse)
             r5_served.update({d: registrable(h) or h for d, h in found.items()})
             fresh = {d: h for d, h in found.items() if d not in known and d != seed}
             for d, h in fresh.items():
@@ -629,7 +753,7 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
                 else:
                     second[d] = c
             ctx.notes.append(f"hackertarget-ns: {len(fresh)} new domain(s) on owned domains' nameserver(s) "
-                             f"{', '.join(hosts)}")
+                             f"{', '.join(getattr(reverse_ns, 'asked', hosts))}")
             if fresh and "hackertarget-ns" not in used:
                 used.append("hackertarget-ns")
     rescore = False
@@ -670,10 +794,19 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
                 second[c.domain].add_source(k, v)
         else:
             second[c.domain] = c
+    if pseudo_on("cert-san"):
+        try:
+            for c in await ct_san_candidates(collectors.http, hop_from, known | set(second), seed,
+                                             settings.crtsh_timeout, ctx.notes):
+                second[c.domain] = c
+        except Exception as e:  # noqa: BLE001 - an extra source never breaks the run
+            log.debug("ct-san failed: %s", e)
     if second:
-        new = sorted(second.values(), key=lambda c: c.domain)
+        new = sorted(second.values(), key=lambda c: (min(SECOND_PASS_ORDER.get(k, 9) for k in c.sources), c.domain))
         by_src = Counter(k for c in new for k in c.sources)
-        budget = max(0, max_candidates - len(cands))
+        # What owned domains themselves point to (redirects, CSP, their
+        # certificates) always gets places, on top of a full first pass.
+        budget = max(max_candidates - len(cands), max_candidates // SECOND_PASS_RESERVE)
         picked = new[:budget]
         ctx.notes.append("second pass: " + ", ".join(f"{n} from {k}" for k, n in sorted(by_src.items()))
                          + (f"; verifying {len(picked)} of {len(new)} (--max-candidates)" if len(picked) < len(new) else ""))
@@ -696,6 +829,34 @@ async def _run(seed, supplied, settings, collectors, user_orgs, extra_brands, on
                              f"published registrant belong to other organizations: a hosting service; delegation "
                              f"there needs a second tie")
             results = score_all(scorer, items)
+    rdap = collectors.rdap
+    if getattr(rdap, "_registry_failed", None):
+        asked, got = await rdap.retry_registry()
+        ctx.notes.append(f"rdap: registry lookup failed for {asked} domain(s); {len(got)} answered on a second try"
+                         + (f" ({', '.join(got[:6])})" if got else ""))
+        if got:
+            await rdap.fetch_deferred(set(got) & set(rdap.deferred()))
+            await rdap.whois_topup()
+            results = score_all(scorer, items)
+    late = getattr(collectors.rdap, "retry_late", None)
+    if late is not None and getattr(collectors.rdap, "_late", None):
+        if await late():
+            results = score_all(scorer, items)
+    results = await complete_own_ns_addresses(collectors, scorer, items, results, seed, notes=ctx.notes)
+    # A redirect to a site that is itself in review is not "unrelated": score
+    # once more with those sites known.
+    kept = {r.domain for r in results if r.classification is Classification.REVIEW}
+    if kept and any(e.kind == "foreign_redirect" and e.detail.rsplit(" ", 1)[-1] in kept
+                    for r in results for e in r.evidence):
+        scorer.kept_targets = kept
+        results = score_all(scorer, items)
+    results = await registrant_before_moving(collectors, scorer, items, results, ctx.notes)
+    results = follow_independent_targets(results, seed, scorer.high, ctx.notes,
+                                         consulted=scorer._registration_consulted)
+    if scorer._provider_seed():
+        results = provider_service_only(results, seed, scorer.high, ctx.notes)
+    results = redirect_to_rejected(results, seed, scorer.high, ctx.notes)
+    results = redirect_convergence(results, seed, scorer.review, ctx.notes)
     if ns_stats["checked"]:
         ctx.notes.append(f"dns: {ns_stats['checked']} nameserver set(s) only partly matching the seed's re-read from "
                          f"the domains' own nameservers; {ns_stats['changed']} changed")
@@ -793,7 +954,11 @@ async def refresh_ns(fp: Fingerprint, resolver, stats: dict[str, int] | None = N
         stats["checked"] = stats.get("checked", 0) + 1
     if ans.status == "ok" and ans.records and set(ans.records) < set(fp.ns):
         # Some of the domain's servers publish only part of the set the others
-        # do (a secondary answering with itself alone): the fuller set stays.
+        # do (a secondary answering with itself alone): the fuller set stays,
+        # and the zone's own part is kept as the other side, so a domain on
+        # exactly that part still matches (a seed in the middle of a DNS move).
+        if not fp.delegation_ns or set(fp.delegation_ns) == set(fp.ns):
+            fp.delegation_ns = sorted(set(ans.records))
         return
     if ans.status == "ok" and ans.records and sorted(set(ans.records)) != sorted(set(fp.ns)):
         log.debug("NS of %s: resolver said %s, its nameservers say %s", fp.domain, fp.ns, ans.records)
@@ -899,6 +1064,7 @@ async def complete_delegations(collectors, scorer, items, results, tick=None, li
     a zone served by the seed's nameservers lists a CDN's servers inside it.
     Knowing both sides makes the result independent of which one was seen."""
     deleg = getattr(collectors.resolver, "delegation_ns", None)
+    auth = getattr(collectors.resolver, "authoritative_ns", None)
     if deleg is None:
         return results
     by_domain = {fp.domain: fp for fp, _ in items}
@@ -928,6 +1094,18 @@ async def complete_delegations(collectors, scorer, items, results, tick=None, li
         if ans.status == "ok" and ans.records and set(ans.records) != set(fp.ns):
             fp.delegation_ns = sorted(set(ans.records))
             changed += 1
+        elif ans.status == "ok" and ans.records and auth is not None:
+            # The resolver gave the registry's set: the zone's own servers may
+            # list another (a CDN's hosts outside, the owner's inside). Keep
+            # it as the other side.
+            try:
+                own = await auth(fp.domain, fp.ns)
+            except Exception as e:  # a second opinion never breaks the run
+                log.debug("zone NS for %s failed: %s", fp.domain, e)
+                return
+            if own.status == "ok" and own.records and set(own.records) != set(fp.ns):
+                fp.delegation_ns = sorted(set(own.records))
+                changed += 1
 
     await asyncio.gather(*(one(fp) for fp in todo))
     return score_all(scorer, items) if changed else results
@@ -938,6 +1116,7 @@ async def complete_registrars(collectors, scorer, items, results, tick=None):
     slowly (then WHOIS), and score again if anything arrived."""
     rdap = collectors.rdap
     need = {r.domain for r in results if needs_registrar(r)} & rdap.deferred()
+    need |= second_look_registrars(results, rdap)
     if not need and not rdap._retry:
         return results
     if tick:
@@ -947,6 +1126,301 @@ async def complete_registrars(collectors, scorer, items, results, tick=None):
         await rdap.retry_failed()
     await rdap.whois_topup()
     return score_all(scorer, items)
+
+
+# Second look (R2): owned domains linked only by infrastructure (no registrant,
+# redirect, link, copyright or brand) get their registrar's record too, so an
+# independent business that registered its own domain shows its own name and a
+# subsidiary its parent's. Per registrar and run: registrars that publish
+# registrants (CSC, MarkMonitor in part) are asked up to SECOND_LOOK_BUDGET
+# times; ones that redact nearly everything are not asked; registrars with a
+# shared daily limit get a small share.
+SECOND_LOOK_BUDGET = 300
+# GoDaddy and Brandsight (RDAP and WHOIS) share one daily limit across every
+# address: one second look per run for both together.
+SECOND_LOOK_SMALL = {"godaddy": 1, "brandsight": 1}
+SECOND_LOOK_SHARED = ("godaddy", "brandsight")
+SECOND_LOOK_SKIP = ("key systems", "safenames", "brandshelter")  # normalized names
+
+
+def second_look_registrars(results, rdap) -> set[str]:
+    deferred = rdap.deferred()
+    picked: set[str] = set()
+    used: Counter[str] = Counter()
+    # Rows the affiliates rule waits on come first.
+    for r in sorted(results, key=lambda r: not any(e.kind == "registrar_not_asked" for e in r.evidence)):
+        if r.classification is not Classification.OWNED or r.domain not in deferred:
+            continue
+        if any(e.points > 0 and channel_of(e.kind) in ("registration", "website", "name") for e in r.evidence):
+            continue
+        info = r.fingerprint.rdap if r.fingerprint else None
+        if info and (info.registrant_org or info.region_key()):
+            continue
+        reg = normalize(info.registrar if info else "")
+        if any(k in reg for k in SECOND_LOOK_SKIP):
+            continue
+        cap = next((n for k, n in SECOND_LOOK_SMALL.items() if k in reg), SECOND_LOOK_BUDGET)
+        key = "shared-limit" if any(k in reg for k in SECOND_LOOK_SHARED) else (reg or "?")
+        if used[key] >= cap:
+            continue
+        used[key] += 1
+        picked.add(r.domain)
+    return picked
+
+
+# RC1: several of the organization's owned domains redirecting to one site is
+# a tie the organization made itself. Not enough for "owned" (business
+# partners, sold units and platforms get redirects too), but such a site is
+# not rejected: it goes to review for a person to look at.
+CONVERGENCE_MIN = 4
+
+
+def own_ns_host_counts(rows, fps, zone_side: dict[str, set[str]], seed_ns: set[str], owned: set[str],
+                       inhouse: set[str]) -> Counter:
+    """How many rows use each nameserver host under an owned domain (not the
+    seed's own hosts): owned rows, and any row on the in-house NS domain;
+    both NS sides (resolver, registry) and the zone's own answer count."""
+    def all_sides(r) -> set[str]:
+        fp = fps[r.domain]
+        return {h.lower().rstrip(".") for h in [*fp.ns, *(fp.delegation_ns or [])]} | zone_side.get(r.domain, set())
+
+    return Counter(h for r in rows
+                   if r.domain in fps and (r.classification is Classification.OWNED or any(
+                       registrable(x) in inhouse for x in all_sides(r)))
+                   for h in all_sides(r)
+                   if registrable(h) in owned and h not in seed_ns)
+
+
+INHOUSE_ZONE_SAMPLE = 150  # owned rows on the seed's own servers whose zone is asked for its own set
+
+
+# What a provider's customers get from it: its certificates, its mail and
+# script services, its registrar, and hosting behind its customer-hosting
+# domains (CNAME targets that many of the run's candidates point to).
+SERVICE_KINDS = {"cert_org", "ct_org_current", "ct_org_historic", "spf_seed", "spf_provider", "csp_trust",
+                 "csp_trust_brand", "csp_trust_one", "registrar_region", "registrar_brand", "corroboration"}
+HOSTING_MIN = 20  # candidates CNAMEd to one target before it is a customer-hosting domain
+
+
+def provider_service_only(results, seed: str, high: int, notes: list[str]):
+    from .verify import PROVIDER_KINDS
+
+    """At a provider seed, an owned row whose every positive sign is one its
+    customers get too (above) goes to review: a customer's site on the
+    provider's hosting, not the provider's own."""
+    def served_by(fp) -> set[str]:
+        # The domains a row's website points at (www CNAME).
+        return {registrable(c.lower().rstrip(".")) for c in (fp.www_cname or [])} - {None, "", seed}
+
+    targets: Counter[str] = Counter()
+    for r in results:
+        if r.fingerprint:
+            for t in served_by(r.fingerprint):
+                targets[t] += 1
+    hosting = {t for t, n in targets.items() if n >= HOSTING_MIN}  # for redirects only
+    moved = []
+    for r in results:
+        if r.classification is not Classification.OWNED or not r.fingerprint:
+            continue
+        fp = r.fingerprint
+        cnames = served_by(fp)
+        target = registrable(url_host(fp.web.final_url)) if fp.web.final_url else ""
+        pos = [e for e in r.evidence if e.points > 0]
+        if not pos:
+            continue
+
+        def service(e) -> bool:
+            if e.kind in SERVICE_KINDS or e.kind in PROVIDER_KINDS:
+                return True  # the latter: what the scorer itself calls the organization's service for customers
+            if e.kind in ("namespace_www", "www_provider"):
+                # A site on the provider's hosting: at a provider seed, a www
+                # CNAME to any of its domains is what customers get (however
+                # few of them this run saw), unless something else ties it.
+                return True
+            if e.kind in ("redirect", "redirect_provider"):
+                return target in hosting
+            return False
+
+        if all(service(e) for e in pos) and any(e.kind in ("namespace_www", "www_provider", "redirect",
+                                                            "redirect_provider") for e in pos):
+            r.evidence.append(Evidence("provider_service_only", Strength.INFO, 0,
+                                       "only what the organization gives its customers links it (its hosting, "
+                                       "certificates, mail or script services): possibly a customer's site"))
+            r.classification, r.score = Classification.REVIEW, min(r.score, high - 1)
+            moved.append(r.domain)
+    if moved:
+        notes.append(f"provider: {len(moved)} owned row(s) linked only by customer services moved to review: "
+                     + ", ".join(moved[:10]))
+    return results
+
+
+# Evidence that says nothing about today: expired certificates, the name, the
+# registrar, and the bonus for kinds agreeing.
+NOT_CURRENT_KINDS = {"ct_org_historic", "brand_label", "registrar_region", "registrar_brand", "corroboration"}
+
+
+def redirect_to_rejected(results, seed: str, high: int, notes: list[str]):
+    """An owned row whose only current sign is a redirect that ends at a site
+    this run rejected (a business sold since: its old address forwards to the
+    buyer's) goes to review. Not when the final site is a sign-in service."""
+    from .verify import SIGNIN_SERVICES
+
+    rejected = {r.domain for r in results if r.classification is Classification.REJECTED}
+    moved = []
+    for r in results:
+        fp = r.fingerprint
+        if r.classification is not Classification.OWNED or not fp or not fp.web.final_url:
+            continue
+        final = registrable(url_host(fp.web.final_url)) or ""
+        if final not in rejected or final in SIGNIN_SERVICES or final in (seed, r.domain):
+            continue
+        pos = [e for e in r.evidence if e.points > 0]
+
+        def current(e) -> bool:
+            if e.kind in NOT_CURRENT_KINDS:
+                return False
+            return not (e.kind == "ct_org_current" and "expired" in e.detail)
+
+        if any(e.kind.startswith("redirect") for e in pos) and not any(
+                current(e) for e in pos if not e.kind.startswith("redirect")):
+            r.evidence.append(Evidence("redirect_to_rejected", Strength.INFO, 0,
+                                       f"its redirect ends at {final}, a site this run rejected, and nothing current "
+                                       "besides the redirect ties it: possibly a business sold since"))
+            r.classification, r.score = Classification.REVIEW, min(r.score, high - 1)
+            moved.append(r.domain)
+    if moved:
+        notes.append(f"redirects: {len(moved)} owned row(s) ending at a rejected site moved to review: "
+                     + ", ".join(moved[:10]))
+    return results
+
+
+def same_registrant(a, b) -> bool:
+    """Both rows name the same registrant organization."""
+    if not a or not b or not a.fingerprint or not b.fingerprint:
+        return False
+    x, y = a.fingerprint.rdap.registrant_org, b.fingerprint.rdap.registrant_org
+    return bool(x and y and normalize(x) == normalize(y))
+
+
+async def registrant_before_moving(collectors, scorer, items, results, notes: list[str]):
+    """Owned rows about to follow a redirect into review whose registration
+    was never read (the lookup is skipped while a row stands owned on
+    infrastructure): ask their registrar now and score them again, so the
+    registrant decides (the organization keeps it owned; anyone else, a
+    hidden registrant or no answer lets it move)."""
+    indep = {r.domain for r in results if r.classification is Classification.REVIEW
+             and any(e.kind in ("independent_business", "other_listed_company") for e in r.evidence)}
+    if not indep:
+        return results
+    pending = [r.domain for r in results if r.classification is Classification.OWNED and r.fingerprint
+               and r.fingerprint.web.final_url
+               and (registrable(url_host(r.fingerprint.web.final_url)) or "") in indep - {r.domain}
+               and not scorer._registration_consulted(r.fingerprint)]
+    rdap = collectors.rdap
+    if not pending or not hasattr(rdap, "fetch_deferred"):
+        return results
+    asked = await rdap.fetch_deferred(set(pending))
+    if getattr(rdap, "_retry", None):
+        await rdap.retry_failed()
+    await rdap.whois_topup()
+    by_domain = {fp.domain: (fp, c) for fp, c in items}
+    rescored = {x.domain: x for x in score_all(scorer, [by_domain[d] for d in pending if d in by_domain])}
+    notes.append(f"registrar: {asked} lookup(s) for owned rows about to follow a redirect into review "
+                 f"({', '.join(pending[:6])})")
+    return [rescored.get(r.domain, r) if r.domain in rescored else r for r in results]
+
+
+def follow_independent_targets(results, seed: str, high: int, notes: list[str], consulted=None):
+    """An owned site that redirects to a site the affiliates and franchise rule
+    put in review (a dealer's, a practice's) follows it, unless its own
+    registration ties it to the organization."""
+    from .verify import REGISTRATION_TIES
+
+    indep = {r.domain for r in results if r.classification is Classification.REVIEW
+             and any(e.kind in ("independent_business", "other_listed_company") for e in r.evidence)}
+    if not indep:
+        return results
+    listed = {r.domain for r in results if r.classification is Classification.REVIEW
+              and any(e.kind == "other_listed_company" for e in r.evidence)}
+    by_domain = {r.domain: r for r in results}
+    moved = []
+    for r in results:
+        if r.classification is not Classification.OWNED or not r.fingerprint or not r.fingerprint.web.final_url:
+            continue
+        target = registrable(url_host(r.fingerprint.web.final_url)) or ""
+        tied = any(e.kind in REGISTRATION_TIES and e.points > 0 for e in r.evidence)
+        if tied and target in listed and same_registrant(r, by_domain.get(target)):
+            tied = False  # the registrant both share is what the target's own page outweighed
+        if target in indep and target != r.domain and not tied:
+            r.evidence.append(Evidence("independent_business", Strength.INFO, 0,
+                                       f"redirects to {target}, an independently owned business's site "
+                                       "(or another listed company's)"))
+            r.classification, r.score = Classification.REVIEW, min(r.score, high - 1)
+            moved.append(r.domain)
+    if moved:
+        notes.append(f"affiliates: {len(moved)} owned site(s) redirecting to an independent business's site moved "
+                     f"to review: {', '.join(moved[:10])}")
+    return results
+
+
+def redirect_convergence(results, seed: str, review: int, notes: list[str]):
+    from .data import load as load_data
+
+    data = load_data()
+    count: Counter[str] = Counter()
+    for r in results:
+        if r.classification is not Classification.OWNED or not r.fingerprint or not r.fingerprint.web.final_url:
+            continue
+        target = registrable(url_host(r.fingerprint.web.final_url)) or ""
+        if target and target not in (seed, r.domain):
+            count[target] += 1
+    lifted = []
+    for r in results:
+        n = count.get(r.domain, 0)
+        if n < CONVERGENCE_MIN or r.classification is not Classification.REJECTED or r.fingerprint is None \
+                or r.fingerprint.registered is False:
+            continue
+        if r.domain in data.common_third_party or any(e.kind == "provider_customer" for e in r.evidence):
+            continue
+        r.evidence.append(Evidence("redirect_convergence", Strength.INFO, 0,
+                                   f"{n} of the organization's owned domains redirect to it: needs a person's look"))
+        r.classification, r.score = Classification.REVIEW, max(r.score, review)
+        lifted.append(f"{r.domain} ({n})")
+    if lifted:
+        notes.append("redirects: rejected sites that several owned domains redirect to, moved to review: "
+                     + ", ".join(lifted[:10]))
+    return results
+
+
+async def complete_own_ns_addresses(collectors, scorer, items, results, seed: str, limit: int = 200,
+                                    notes: list[str] | None = None):
+    """Rows in review on nameservers under the organization's own domain that
+    got no address: ask each of those nameservers for it directly (they can
+    disagree), look the addresses' networks up, and score again."""
+    ask = getattr(collectors.resolver, "authoritative_a", None)
+    if ask is None:
+        return results
+    by_domain = {fp.domain: fp for fp, _ in items}
+    todo = [by_domain[r.domain] for r in results
+            if r.classification is Classification.REVIEW and r.domain in by_domain and not by_domain[r.domain].a
+            and any(e.kind == "namespace" and e.points > 0 for e in r.evidence)][:limit]
+    changed = 0
+    for fp in todo:
+        own = [h for h in fp.ns if registrable(h.lower().rstrip(".")) == seed] or fp.ns
+        try:
+            ips = await ask(fp.domain, own)
+        except Exception:  # noqa: BLE001 - a second opinion never breaks the run
+            continue
+        if not ips:
+            continue
+        fp.a = ips
+        nbs = await asyncio.gather(*(collectors.rdap.ip(ip) for ip in ips[:3]), return_exceptions=True)
+        fp.netblocks = [nb for nb in nbs if nb and not isinstance(nb, BaseException)]
+        changed += 1
+    if todo and notes is not None:
+        notes.append(f"dns: {len(todo)} domain(s) in review on the organization's own nameservers without an "
+                     f"address asked each nameserver directly; {changed} got one")
+    return score_all(scorer, items) if changed else results
 
 
 def registrar_note(rdap) -> str:
@@ -1051,9 +1525,94 @@ def hop_candidates(results: list[Result], known: set[str], seed: str, *, use_csp
     return list(found.values())
 
 
+CT_SAN_BUDGET = 20  # owned domains per run whose current CT certificates are read for sister names
+
+
+async def ct_san_candidates(http, results: list[Result], known: set[str], seed: str, timeout: float,
+                            notes: list[str]) -> list[Candidate]:
+    """C6: names from the current CT certificates of owned domains whose live
+    certificate names only themselves (a CDN edge or a renewal may serve a
+    narrower certificate than the one in the logs). Same shared-certificate
+    test as for live certificates; issued to the organization first."""
+    from .sources.base import make_candidates
+    from .sources.crtsh import crtsh_json
+
+    ours = {r.domain for r in results if r.classification is Classification.OWNED} | {seed}
+    pick = [r for r in results if r.classification is Classification.OWNED and r.fingerprint
+            and r.fingerprint.cert.fetched
+            and not ({registrable(x) for x in r.fingerprint.cert.sans} - {None, r.domain})]
+    pick.sort(key=lambda r: not any(e.kind in ("cert_org", "ct_org_current") and e.points > 0 for e in r.evidence))
+    found: dict[str, Candidate] = {}
+    asked = 0
+    for r in pick[:CT_SAN_BUDGET]:
+        rows = await crtsh_json(http, {"q": r.domain, "exclude": "expired"}, timeout)
+        asked += 1
+        for row in rows or []:
+            names = [n.strip().lstrip("*.").lower() for n in str(row.get("name_value") or "").split("\n") if n.strip()]
+            if not any(n == r.domain or n.endswith("." + r.domain) for n in names):
+                continue
+            others = {registrable(n) for n in names} - {None, r.domain}
+            if len(others) > 50 or (len(others) > 3 and not others & ours):
+                continue  # a shared certificate (CDN, vendor)
+            for c in make_candidates(names, "ct-san", seed, f"on a current CT certificate of {r.domain}"):
+                if c.domain not in known and c.domain not in found:
+                    found[c.domain] = c
+    if asked:
+        notes.append(f"ct-san: current CT certificates of {asked} owned domain(s) whose live certificate names only "
+                     f"themselves: {len(found)} new name(s)")
+    return list(found.values())
+
+
 def csp_candidates(results: list[Result], known: set[str], seed: str) -> list[Candidate]:
     """Candidates from the CSP headers of owned and needs-review results (one hop)."""
     return hop_candidates(results, known, seed, use_csp=True, use_certs=False, use_redirects=False)
+
+
+def listed_separately(names: list[str], listed: set[str], family: list[str]) -> list[str]:
+    """The names (Wikidata's subsidiaries) that are companies listed with SEC
+    in their own right and that the Exhibit 21 and GLEIF family do not name."""
+    from .orgnames import any_match, normalize
+
+    return [n for n in names if len(normalize(n).split()) >= 2 and normalize(n) in listed
+            and not any_match(n, family)]
+
+
+async def listed_companies(http, settings) -> set[str]:
+    """Normalized names of every company SEC lists with a ticker (cached a
+    week); empty when SEC is not asked."""
+    if not settings.sec_user_agent:
+        return set()
+    from .orgnames import normalize
+    from .sources.edgar import TICKERS, sec_title
+
+    try:
+        r = await http.get(TICKERS, headers={"User-Agent": settings.sec_user_agent}, ttl=7 * 86400)
+        return {normalize(sec_title(v.get("title", ""))) for v in r.json().values()} if r.ok else set()
+    except Exception:  # noqa: BLE001 - a filter never breaks the run
+        return set()
+
+
+async def drop_other_registrants(http, settings, names, org_names, family, notes):
+    """A learned name that is itself a different company listed with SEC (a
+    licensee, a partner, a business since sold: 'Zyntara Vacations Inc.'
+    on a Zyntara certificate) is not an acquisition: it is not learned. The
+    organization's own names, its Exhibit 21 subsidiaries and its GLEIF family
+    stay."""
+    if not names or not settings.sec_user_agent:
+        return names
+    from .orgnames import any_match, normalize
+
+    titles = await listed_companies(http, settings)
+    keep, dropped = [], []
+    for name, origin in names:
+        n = normalize(name)
+        if len(n.split()) >= 2 and n in titles and not any_match(name, [*org_names, *family]):
+            dropped.append(name)
+        else:
+            keep.append((name, origin))
+    if dropped:
+        notes.append(f"acq-ct: not learned, a different company listed with SEC: {', '.join(dropped)}")
+    return keep
 
 
 def acquisition_names(results: list[Result], org_names: list[str], limit: int = 5) -> list[tuple[str, str]]:

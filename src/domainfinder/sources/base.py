@@ -54,6 +54,9 @@ class SourceContext:
     # Every subsidiary name in the seed's SEC Exhibit 21 (the organization's
     # own legal entities: they count as its names when scoring).
     sec_subsidiaries: list[str] = field(default_factory=list)
+    sec_registrant: str = ""  # the SEC registrant EDGAR settled on (its title)
+    former_names: list[str] = field(default_factory=list)  # the chosen entity's own former legal names
+    wikidata_subsidiaries: list[str] = field(default_factory=list)  # names, current relationships only
     # Addresses already given to a reverse-IP lookup (not asked twice).
     reverse_ip_done: set[str] = field(default_factory=set)
     notes: list[str] = field(default_factory=list)

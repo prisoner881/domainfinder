@@ -493,7 +493,7 @@ class Http:
         url: str,
         *,
         max_redirects: int = 10,
-        max_bytes: int = 600_000,
+        max_bytes: int = 3_000_000,  # a footer can sit a megabyte or more into a large page
         ttl: int | None = None,
         timeout: float | None = None,
         seen: list[Hop] | None = None,

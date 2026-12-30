@@ -1,0 +1,12 @@
+# Website services made for independent dealers and franchisees (car, truck and
+# equipment dealers). A site whose www host or final page runs on one of these
+# is run by a dealer for itself: under the affiliates and franchise rule it is
+# not the maker's own unless registered to the maker or a subsidiary.
+# Whole registrable domains only (catdealer.com is not dealer.com).
+geronimoweb.com
+dealer.com
+dealeron.com
+dealerinspire.com
+dealerfire.com
+foxdealer.com
+dealereprocess.com

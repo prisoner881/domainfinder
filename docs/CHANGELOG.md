@@ -5,6 +5,120 @@ All notable changes to domainfinder.
 Versioning: bug fixes bump the last number (1.0.1, 1.0.2, …); significant new
 features bump the middle number (1.1.0, 1.2.0, …) and reset the last.
 
+## 1.9.30 — 2026-12-30
+
+Full re-run of all 398 companies, then follow-up re-runs of 30, 5, 13 and 4
+companies on the final code. Owned on the 398: 70,470 → 73,945 in the full
+run, before the follow-up fixes. First release tested on a frozen set of 40
+companies never used for tuning, with domains labelled by independent
+research before either version ran. Compared with 1.9.29 there: the same two
+labelled not-owned domains called owned, 112 clearly owned domains missed
+instead of 117, and 41 owned domains found instead of 36. Both versions
+missed most of that set's brand and country sites, which neither ever saw as
+candidates.
+
+This release carries the maintainer's ownership rules of 2026-12-24 to 12-29:
+owned means owned and operated by the organization itself; independently
+owned affiliates, practices, franchises, dealers and client properties are
+not owned (review when firm evidence cannot be had); a service provider's
+customers' domains are rejected once shown to be a customer's; member firms
+of a professional-services network stay owned; and a false "owned" is worse
+than a miss.
+
+### Added
+- **Affiliates and franchise rule (`independent_business`):** an owned
+  domain whose own site's copyright notice names a different business with
+  a local-business or dealer word (practice, clinic, dealership, franchise,
+  licensee, "owned and operated by", …), or whose site runs on a website
+  service for independent dealers (`data/dealer_platforms.txt`), goes to
+  *needs review* when its registration has been read and names neither the
+  organization nor a subsidiary. When the registrar was not asked or did not
+  answer, it stays owned and says so (`registrar_not_asked`). Owned domains
+  that redirect to such a site follow it into review, unless their own
+  registrant ties them.
+- **Another listed company (`other_listed_company`):** a live certificate,
+  registrant or the domain's own copyright notice naming a different company
+  listed with the SEC (not the organization's group, parents, subsidiaries or
+  former names) takes the domain to *needs review* unless its registration
+  names the organization. Names are compared by their core (generic words
+  such as "group" and legal forms removed). A shared registrant releases it
+  only when the organization's group is known and the registrant is in it.
+- **The organization's group:** the SEC registrant, GLEIF's direct and
+  ultimate parents, listed companies that were renamed out of the group's
+  former names, and, when nothing else is known, a listed company the seed's
+  own homepage names exactly in its copyright notice.
+- **SEC former names** of the organization are searched in CT logs, with
+  state suffixes stripped. Not for provider seeds, and a former name that
+  adds over 1,000 domains and ten times what the current names found is taken
+  for a customers' name and dropped (`FORMER_FLOOD_*`).
+- **Service-provider customers:** at a provider seed, an owned domain whose
+  every positive sign is a service customers get (certificates, mail and
+  script services, hosting, a `www` CNAME to one of the provider's domains,
+  or a redirect to a hosting target many candidates point to) goes to
+  review (`provider_service_only`). A sending domain registered by the
+  provider for a customer ("acme-email.com" style) is rejected, other
+  provider-registered domains with only customer services review
+  (`provider_customer_registered`). On a provider's customer DNS service,
+  the service's default SOA contact is no longer the organization's
+  evidence. At provider seeds the second-pass reverse NS asks only hosts
+  under the seed's own domain, and a large block of the seed's own network
+  is not reused for addresses outside it (customers' reassignments show).
+- **Redirect to a rejected site (`redirect_to_rejected`):** an owned domain
+  whose only current sign is a redirect ending at a site the run rejected
+  (not a sign-in service) goes to review: possibly a business sold since.
+- **Several owned domains redirecting to one rejected site
+  (`redirect_convergence`, 4 or more):** that site moves to review.
+- **Registrant read before moving:** owned rows about to follow a redirect
+  or a shared registrant into review get their registrar lookup first, so a
+  registration naming the organization keeps them owned.
+- **A second look at registrars** for rows whose registrant was not read:
+  up to 300 lookups a run, one each at registrars with a small shared daily
+  quota, none at registrars that never publish registrants.
+- **Failed registry lookups are retried** once at the end of the run, and
+  the run notes say how many failed and how many answered the second time.
+- **Current CT certificates of owned domains** whose live certificate names
+  only themselves are read for sister names (`ct-san`, up to 20 domains).
+- **Reverse NS on the organization's own nameservers** in the second pass
+  also reads registry and zone nameserver sets (they can differ), samples up
+  to 150 owned domains' zones, and asks up to three nameserver domains, the
+  most used first, one host each (the next host only when one gave nothing
+  usable). Domains wholly on the seed's own nameservers count as on its
+  nameserver set (not at provider seeds).
+- **Reverse IP** asks up to four of the owned domains' shared addresses,
+  addresses in the organization's own network first (a round-robin pair of
+  web servers can each hold half the sites).
+- **An SEC registrant whose name or ticker fits the seed's label** ("ZYNTARA
+  CORP" for `zyntaracorporation`) is used when no organization name matches.
+- **Wikidata:** ended subsidiary relations still give candidates, but their
+  names no longer count as the organization's.
+- **`why:` notes in the CSV** for review and rejection reasons
+  (independent business, other listed company, provider service only,
+  redirect to rejected, registrar not asked, …).
+
+### Fixed
+- **Copyright notices on large pages:** scripts and styles are stripped over
+  up to 4 MB before the last 400 KB of text is read (footers can sit a
+  megabyte before the end); pages are read up to 3 MB. "Board of Regents
+  of", "Trustees of" and similar governing-board forms name the body they
+  govern.
+- **SOA contact with an escaped dot** (`dns\.manager.example.com`) is split
+  at the first unescaped dot.
+- **Registry delegation to a subset of the zone's nameservers:** the fuller
+  set is kept and the zone's own set is stored as the other side, so
+  nameserver-set matches no longer drop.
+- **A live certificate naming another organization is neutral** when a
+  current CT certificate names the organization; it counts only when it
+  covers the domain.
+- **ccTLDs without an RDAP service** (`.de`, `.ch`, `.li`) count as read
+  where the registry does not publish registrants.
+- **An empty reverse-NS answer** no longer takes one of the usable places,
+  and the note lists only the hosts asked.
+- **DNS and TLS lookups that fail** (timeout, SERVFAIL, connection error)
+  are asked once more after a pause. An organization's nameservers are
+  asked directly for addresses they disagree on.
+- **The acquired-company certificate search** drops names that belong to a
+  different registrant.
+
 ## 1.9.29 — 2026-12-25
 
 Full re-run of all 398 companies with two workers, then follow-up re-runs of

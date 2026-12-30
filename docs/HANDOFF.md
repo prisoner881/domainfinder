@@ -1,6 +1,6 @@
 # domainfinder: project handoff
 
-As of 2026-12-25 (release 1.9.29). This document is for whoever picks up
+As of 2026-12-30 (release 1.9.30). This document is for whoever picks up
 development next: a new Claude Code session, a cloud session or a person. Read
 it once in full, then use it as a reference alongside [README.md](README.md)
 (behavior) and [CHANGELOG.md](CHANGELOG.md) (every change).
@@ -18,7 +18,7 @@ repository on the maintainer's machine.
 |---|---|
 | What | **domainfinder**: a Python CLI. Give it one root domain, and it lists the other domains the same organization owns or operates, each with a score and its evidence. |
 | Repository | `prisoner881/domainfinder`, public, MIT license. Changes go straight to `main`. |
-| Released version | 1.9.29 |
+| Released version | 1.9.30 |
 | Language / deps | Python ≥ 3.11: httpx, dnspython, tldextract, cryptography, rich, python-dotenv, idna, psycopg (crt.sh's public database). Dev: pytest, respx. |
 | Size | About 9,300 lines in `src/`; more than 500 offline tests |
 | Current activity | The NAICS expansion: 15 more companies in each of the 20 sectors, each audited against researched ground truth; every proposed rule is re-run over all prior companies before release (section 8). The first validation run (~100 companies) is complete (section 7). |
@@ -48,8 +48,18 @@ repository on the maintainer's machine.
   "don't overcorrect": a domain moves only on a positive sign that it is
   someone else's, never on a hidden registrant, a missing notice or a
   building-like name alone. 1.9.29 rejects the clearest case (names under
-  school, library and community-college zones); the affiliate and
-  customer-domain rules come in 1.9.30, measured first.
+  school, library and community-college zones); 1.9.30 adds the affiliates
+  and franchise rule (`independent_business`), another listed company
+  (`other_listed_company`) and the provider-customer rules. Member firms of a
+  professional-services network (one network's firms in many countries) stay
+  owned (maintainer, 2026-12-27).
+- **A false "owned" is worse than a miss** (maintainer, 2026-12-29): the
+  owned list feeds further automated scanning, so one wrong domain
+  contaminates every later step. In doubt, review. Missing some obscure
+  domains to find all the obvious ones is acceptable; the opposite is not.
+- **Characteristics over lists** (maintainer, 2026-12-29): where a reliable,
+  queryable characteristic exists (a registrant, a filing, a DNS record),
+  prefer it to a static list of exceptions; lists stay where they work best.
 - **Judging results** (maintainer, 2026-12-24): missing an owned domain is
   acceptable when the public evidence is very weak or contradictory; missing
   obvious evidence for or against ownership is a bug. Every wrong result in
@@ -452,6 +462,18 @@ EOF
   search as written first; `DOMAINFINDER_RATE_SHARE`; an RDAP server's HTML
   404 is a failed lookup; public bodies sharing a company's name are separate;
   names under school and library zones rejected (`public_body_zone`).
+- **1.9.30:** affiliates and franchise rule (`independent_business`,
+  dealer website services, `registrar_not_asked`); another SEC-listed company
+  (`other_listed_company`) and the organization's group (SEC registrant,
+  GLEIF parents, renamed listed companies, the seed page's copyright holder);
+  SEC former names in CT (not for providers, flood guard); provider-customer
+  rules (`provider_service_only`, `provider_customer_registered`, the
+  provider's own nameservers only, its large network block not reused);
+  `redirect_to_rejected`, `redirect_convergence`; registrant read before
+  moving; second registrar look and registry retry; `ct-san`; reverse NS on
+  own nameservers from both NS sides, three domains; reverse IP on four
+  addresses; copyright notices on large pages and governing boards; DNS and
+  TLS retries; `why:` notes in the CSV.
 
 ---
 
@@ -518,7 +540,7 @@ EOF
 
 ## 8. Open work
 
-1.9.29 is released. The NAICS expansion (below) is complete.
+1.9.30 is released. The NAICS expansion (below) is complete.
 
 ### NAICS expansion (started 2026-12-04)
 - **Method:** the maintainer asked for five more companies per NAICS sector,
@@ -554,7 +576,8 @@ EOF
   before release. Owned on the 168 companies of the 1.9.23 re-run: 27,393 →
   27,776. On the 183 of the 1.9.24 re-run: 33,279 → 33,502 (1.9.26). On
   the 220 of the 1.9.26 re-run: 36,438 → 37,286 (1.9.27). On all 398:
-  65,938 → 68,870 (1.9.28) → 70,470 (1.9.29).
+  65,938 → 68,870 (1.9.28) → 70,470 (1.9.29) → 73,945 (1.9.30's full
+  re-run, before its follow-up fixes).
 - **Scored against labelled domains (from 1.9.29):** the per-company research
   notes were turned into a labelled list (owned / not owned / review is fine,
   with reasons), kept privately; rows checked by hand count, rows seeded from
@@ -563,21 +586,62 @@ EOF
   (13 of them one marketing-mail provider's customer domains, ruled
   not owned on 2026-12-24 and handled in 1.9.30; the other 8 on the list
   below), from a labelled set including 196 changes checked by hand at random.
+- **Unseen set (from 1.9.30):** 40 companies never used for tuning, with
+  domains labelled by independent research before any run and the label file
+  frozen (its hash is recorded privately). Each release candidate runs beside
+  the released version, company by company, back to back through the shared
+  cache, the first side alternating; a side with a refused HackerTarget
+  question or a lookup outage is repeated. Release rule: no more labelled
+  not-owned domains called owned, no more clearly owned domains missed; weak
+  misses are reported only. Errors found there are never tuned on. 1.9.30
+  against 1.9.29: 2 against 2 not-owned called owned, 112 against 117 clearly
+  owned missed, 41 against 36 owned found.
 - **Control runs:** when a re-run loses domains and the cause is unclear, the
   released version is run on the same companies the same day. Only domains it
   still finds count against the new code.
-- **Candidates for the next batch** (not built):
-  - **AF1 (affiliates):** a site whose own copyright notice names another
-    business, with nothing tying its registration to the organization, goes
-    to review. Built and set aside; a dry run over the owned rows (pages
-    fetched; notice, no notice and no page counted per company) comes first.
-  - **SC1:** a marketing-mail provider's customers' sending domains, which
-    the provider registers, are rejected once shown to be a customer's
-    (the customer's brand in the name and on its mail); unclear ones review.
-  - **H5:** the second pass asks reverse IP for up to 4 of the owned
-    domains' own addresses, not 2 (a round-robin pair of web servers each
-    holds half the sites; tried on one insurer: exactly the union of two
-    runs, nothing new). Affects about 170 companies.
+- **Queued after 1.9.30, in order** (measured in a copy first by the
+  shared-cache side, then built here and run over the whole corpus):
+  - **ID2 / HOST2 (first):** a live certificate naming a different company
+    than the domain's label, homepage and copyright (typically a recently
+    sold company still serving its former parent's certificate) must not
+    become the organization's own name: no CT search, GLEIF tree or
+    certificate points from it, though its CT finds stay candidates that
+    carry the seed's label. The former parent's certificate counts neither
+    for nor against. And a certificate plus the same company's network say
+    who runs a site, not who owns it: where that company runs sites for many
+    others, those two alone reach review at most. A DMARC vendor address
+    shared with a former parent does not score. Measured on one seed: owned
+    1,001 → 435, none of them on the former parent's evidence.
+  - **ATT1:** attested domains (maintainer, 2026-12-29): strong, but not
+    ironclad. Doubt never demotes them (for sale, parked, another registrant
+    or certificate: owned with a warning). Overruled only on overwhelming
+    evidence: the registry says the name does not exist, confirmed later; or
+    registrant, live site and mail all belong to one identified, unrelated
+    company with nothing tying it to the organization. Shown with reasons,
+    never dropped. A registrant name seen on only one attested domain does
+    not by itself become an organization name.
+  - **CORE1:** a one-word core name that is a common word or another
+    company's brand must not match a longer, different legal name.
+  - **SF2:** `--structure FILE` reads the corporate-structure tool's JSON:
+    subsidiaries' websites as candidates, their proof mapped to this tool's
+    own evidence kinds, separate companies as evidence against. Measured on
+    38 companies: +33 owned, none lost; subsidiary names add about a dozen
+    more once CORE1 is fixed.
+  - **DNS1:** DNS ties (verification codes, mail tenant, DKIM, DMARC and
+    TLS-RPT vendor addresses, nameserver sets shared by eight or more) also
+    compared with other firmly owned domains, never in chains; with the
+    registrant checks below, since sold businesses keep old records.
+  - **RG1 / SD1 / RW1:** consult the registrar for every row about to be
+    owned; sold businesses from the company's own filings; registries whose
+    RDAP gives no registrant read through WHOIS.
+  - **TLD1:** `--all-tlds` gained 70 owned country domains at one of three
+    companies tried, none lost; measure on many more before a default.
+  - **MEM1 / ENT1 / L1** (approved, monitored and revertible): memory between
+    runs, Entra tenant per candidate, link evidence from owned pages.
+- **Older candidates** (not built):
+  - **G2:** when GLEIF has several entities of the seed's name, pick the one
+    Wikidata or SEC ties to the seed's website; its former names feed the
+    name searches.
   - **H6:** an organization's own DNS domain serving 500+ zones is not
     "shared infrastructure"; use its (capped) list.
   - **K2:** past the candidate cap, the second pass's finds (CSP, certificate
@@ -706,8 +770,9 @@ EOF
   intermittently.
 
 ## 12. Next steps
-Continue the NAICS expansion (section 8): the remaining sectors, then the
-next batch of rules through a full re-run. After that, optional, only if the
+Work through the queue after 1.9.30 (section 8), the false-positive rules
+first. Each batch: built in the dev worktree, run over all 398 companies,
+scored against the labelled domains, then the unseen set before release. After that, optional, only if the
 maintainer asks:
 1. Keep growing the labelled domain lists (section 8): label every domain
    whose result changes between runs.
